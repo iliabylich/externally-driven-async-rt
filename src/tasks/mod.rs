@@ -40,12 +40,8 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    /// # Safety
-    ///
-    /// Every waker created by the tasks must be dropped before the tasks are moved or dropped.
-    pub(crate) unsafe fn claim(&self) -> Option<RootSlot> {
-        // SAFETY: guaranteed by the caller.
-        unsafe { self.queue.claim() }
+    pub(crate) fn claim(&self) -> Option<RootSlot> {
+        self.queue.claim()
     }
 
     pub(crate) async fn reserve<'s>(

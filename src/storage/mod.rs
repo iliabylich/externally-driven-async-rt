@@ -58,9 +58,7 @@ impl<
 
     /// # Safety
     ///
-    /// Every waker created by the returned context's tasks must be dropped before the storage is
-    /// moved or dropped, and every task must be dropped before `'s` ends and before the storage
-    /// is moved or dropped.
+    /// Every task must be dropped before `'s` ends and before the storage is moved or dropped.
     pub(crate) unsafe fn claim<'s>(
         &'s mut self,
         selector: Selector,
@@ -76,8 +74,7 @@ impl<
         let Some(selector) = &storage.selector else {
             unreachable!("the selector has just been stored");
         };
-        // SAFETY: guaranteed by the caller.
-        let Some(root) = (unsafe { storage.tasks.claim() }) else {
+        let Some(root) = storage.tasks.claim() else {
             unreachable!("the tasks are claimed only together with the selector");
         };
         let ctx = Context {

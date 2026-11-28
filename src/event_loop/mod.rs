@@ -74,9 +74,8 @@ impl<
         Fut: Future<Output = ()> + 's,
     {
         let selector = Selector::new()?;
-        // SAFETY: the caller guarantees that every waker is dropped before `storage` is moved or
-        // dropped. The caller also guarantees that the returned event loop is dropped, and its
-        // `drop` drops every task. The borrow checker makes that happen before `'s` ends, and
+        // SAFETY: the caller guarantees that the returned event loop is dropped, and its `drop`
+        // drops every task. The borrow checker makes that happen before `'s` ends, and
         // `storage` stays borrowed until then, so it isn't moved or dropped earlier.
         let (ctx, root) =
             unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;

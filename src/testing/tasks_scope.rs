@@ -17,8 +17,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     TasksScope<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
 {
     pub(crate) fn new(tasks: &'s Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>) -> (Self, RootSlot) {
-        // SAFETY: tests declare their wakers after `tasks`, so they are dropped before it.
-        let root = unsafe { tasks.claim() }.unwrap();
+        let root = tasks.claim().unwrap();
         let scope = Self {
             tasks,
             // SAFETY: `drop` drops every task of `tasks`, and the `Drop` impl makes the borrow
