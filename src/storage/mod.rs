@@ -1,5 +1,4 @@
 use crate::{
-    claimed::Claimed,
     context::Context,
     data::ring_buffer::RingBuffer,
     io::IoWaiters,
@@ -14,6 +13,7 @@ use crate::{
 /// A storage can be used by only one [`EventLoop`](crate::EventLoop) ever.
 #[must_use]
 pub struct LoopStorage<
+    's,
     E,
     const EVENTS: usize,
     const TASKS: usize,
@@ -24,13 +24,14 @@ pub struct LoopStorage<
 > {
     pub(crate) timers: Timers<TIMERS>,
     pub(crate) io_waiters: IoWaiters<FDS>,
-    pub(crate) tasks: Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    pub(crate) tasks: Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     pub(crate) notification: Notification,
     pub(crate) events: RingBuffer<E, EVENTS>,
     selector: Option<Selector>,
 }
 
 impl<
+    's,
     E,
     const EVENTS: usize,
     const TASKS: usize,
@@ -38,7 +39,7 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+> LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
     /// Constructor of an empty storage.
     pub const fn new() -> Self {
@@ -56,10 +57,7 @@ impl<
         }
     }
 
-    /// # Safety
-    ///
-    /// Every task must be dropped before `'s` ends and before the storage is moved or dropped.
-    pub(crate) unsafe fn claim<'s>(
+    pub(crate) fn claim(
         &'s mut self,
         selector: Selector,
     ) -> Option<Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>> {
@@ -74,15 +72,7 @@ impl<
         if !storage.tasks.claim() {
             unreachable!("the tasks are claimed only together with the selector");
         }
-        let ctx = Context {
-            storage,
-            selector,
-            // SAFETY: the storage had no selector, so this is its first claim and these tasks
-            // belong to this claim alone, and the caller guarantees that they are all
-            // dropped before `'s` ends and before the storage is moved or dropped.
-            claimed: unsafe { Claimed::new() },
-        };
-        Some(ctx)
+        Some(Context { storage, selector })
     }
 }
 

@@ -17,7 +17,7 @@ const TASKS: usize = 2;
 const TASK_SIZE: usize = 64;
 const ROOT_TASK_SIZE: usize = 128;
 
-type Storage<E = u32> = LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, 1, 1>;
+type Storage<'s, E = u32> = LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, 1, 1>;
 
 #[test]
 fn root_finishing_during_new_is_an_error() {
@@ -316,22 +316,4 @@ fn spawning_into_a_full_pool_drops_the_future_unpolled() {
     assert_yields!(event_loop.events(), [1]);
     assert!(DROPPED.load(Relaxed));
     assert!(!polled.get());
-}
-
-#[test]
-fn a_used_storage_is_an_error_without_calling_the_closure() {
-    let mut storage: Storage = Storage::new();
-    let called = Cell::new(false);
-    // SAFETY: the loop is dropped right away, before `storage`, and no waker outlives it.
-    let first = unsafe { EventLoop::new(&mut storage, async |_| pending().await) }.unwrap();
-    drop(first);
-    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
-    let second = unsafe {
-        EventLoop::new(&mut storage, |_| {
-            called.set(true);
-            pending()
-        })
-    };
-    assert_eq!(second.err(), Some(EventLoopError::StorageAlreadyUsed));
-    assert!(!called.get());
 }

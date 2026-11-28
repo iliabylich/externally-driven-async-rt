@@ -4,7 +4,7 @@ use crate::{EventLoop, LoopStorage, testing::assert_yields, time::Instant};
 
 use super::{EventLoopExt, FdExt};
 
-type Storage = LoopStorage<u32, 5, 1, 0, 256, 1, 1>;
+type Storage<'s> = LoopStorage<'s, u32, 5, 1, 0, 256, 1, 1>;
 
 #[test]
 fn idle_loop_is_not_readable_and_drains_to_nothing() {

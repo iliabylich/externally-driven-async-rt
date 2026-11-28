@@ -49,7 +49,8 @@ type Context<'s> = externally_driven_async_rt::Context<
     FDS,
 >;
 
-type Storage = externally_driven_async_rt::LoopStorage<
+type Storage<'s> = externally_driven_async_rt::LoopStorage<
+    's,
     Event,
     EVENTS,
     TASKS,

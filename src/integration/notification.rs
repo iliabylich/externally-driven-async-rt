@@ -2,7 +2,7 @@ use crate::{EventLoop, LoopStorage, testing::EventLoopTestingExt};
 
 use super::FdExt;
 
-type Storage = LoopStorage<u32, 1, 1, 0, 128, 1, 1>;
+type Storage<'s> = LoopStorage<'s, u32, 1, 1, 0, 128, 1, 1>;
 
 #[test]
 fn notify_makes_the_loop_readable_and_wakes_the_waiter() {

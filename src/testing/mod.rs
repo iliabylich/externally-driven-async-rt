@@ -6,8 +6,7 @@ mod fixed_future;
 mod flag_on_drop;
 mod poll;
 mod sockets;
-mod spawn;
-mod tasks_scope;
+mod tasks_testing_ext;
 mod wakers;
 
 pub(crate) use self::{
@@ -19,7 +18,6 @@ pub(crate) use self::{
     flag_on_drop::FlagOnDrop,
     poll::{fake_instant, wake_expired_timers},
     sockets::plain_socketpair,
-    spawn::claimed_forever,
-    tasks_scope::TasksScope,
+    tasks_testing_ext::TasksTestingExt,
     wakers::{counting_waker, flag_waker},
 };

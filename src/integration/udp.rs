@@ -17,7 +17,7 @@ use crate::{
 
 use super::{EventLoopExt, raw_socket};
 
-type Storage<E> = LoopStorage<E, 2, 1, 0, 1024, 1, 1>;
+type Storage<'s, E> = LoopStorage<'s, E, 2, 1, 0, 1024, 1, 1>;
 
 const LOCALHOST: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 

@@ -17,18 +17,19 @@ use self::{
     wake_queue::{WakeQueue, Woken},
 };
 pub use self::{slot_waiter_taken_error::SlotWaiterTakenError, task_reservation::TaskReservation};
-use crate::{NotEnoughResources, claimed::Claimed, data::pool::ObjectPool, waker_slot::WakerSlot};
+use crate::{NotEnoughResources, data::pool::ObjectPool, waker_slot::WakerSlot};
 
 #[must_use]
-pub(crate) struct Tasks<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> {
-    pool: ObjectPool<PoolTask<TASK_SIZE>, TASKS>,
+pub(crate) struct Tasks<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
+{
+    pool: ObjectPool<PoolTask<'s, TASK_SIZE>, TASKS>,
     queue: WakeQueue<TASKS>,
-    root: TaskEntry<ROOT_TASK_SIZE>,
+    root: TaskEntry<'s, ROOT_TASK_SIZE>,
     slot_waiter: WakerSlot,
 }
 
-impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
-    Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
+    Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
 {
     pub(crate) const fn new() -> Self {
         Self {
@@ -44,12 +45,11 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         self.queue.claim()
     }
 
-    pub(crate) async fn reserve<'s>(
+    pub(crate) async fn reserve(
         &'s self,
-        claimed: Claimed<'s>,
     ) -> Result<TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError> {
         if let Some((id, entry)) = self.pool.alloc() {
-            return Ok(TaskReservation::new(self, claimed, id, entry));
+            return Ok(TaskReservation::new(self, id, entry));
         }
         if self.slot_waiter.is_set() {
             return Err(SlotWaiterTakenError);
@@ -66,28 +66,26 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         })
         .await;
         drop(guard);
-        Ok(TaskReservation::new(self, claimed, id, entry))
+        Ok(TaskReservation::new(self, id, entry))
     }
 
-    pub(crate) fn spawn<'s, Fut>(
+    pub(crate) fn spawn<Fut>(
         &'s self,
-        claimed: Claimed<'s>,
         future: Fut,
     ) -> Result<JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
     where
         Fut: Future + 's,
     {
-        let (_, join) = self.spawn_task(claimed, future)?;
+        let (_, join) = self.spawn_task(future)?;
         Ok(join)
     }
 
-    fn spawn_task<'s, Fut>(
+    fn spawn_task<Fut>(
         &'s self,
-        claimed: Claimed<'s>,
         future: Fut,
     ) -> Result<
         (
-            TaskId<TASK_SIZE>,
+            TaskId<'s, TASK_SIZE>,
             JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
         ),
         NotEnoughResources,
@@ -96,28 +94,27 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         Fut: Future + 's,
     {
         let (id, entry) = self.pool.alloc().ok_or(NotEnoughResources::Tasks)?;
-        Ok((id, self.spawn_reserved(claimed, id, entry, future)))
+        Ok((id, self.spawn_reserved(id, entry, future)))
     }
 
-    pub(crate) fn spawn_root<'s, Fut>(&'s self, claimed: Claimed<'s>, future: Fut)
+    pub(crate) fn spawn_root<Fut>(&self, future: Fut)
     where
         Fut: Future<Output = ()> + 's,
     {
-        self.root.write_future(claimed, future);
+        self.root.write_future(future);
         self.queue.push_root();
     }
 
-    fn spawn_reserved<'s, Fut>(
+    fn spawn_reserved<Fut>(
         &'s self,
-        claimed: Claimed<'s>,
-        id: TaskId<TASK_SIZE>,
-        entry: &'s PoolTask<TASK_SIZE>,
+        id: TaskId<'s, TASK_SIZE>,
+        entry: &PoolTask<'s, TASK_SIZE>,
         future: Fut,
     ) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
         Fut: Future + 's,
     {
-        entry.write_future(claimed, future);
+        entry.write_future(future);
         self.queue.push(id.idx);
         JoinHandle {
             tasks: self,
@@ -126,13 +123,13 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    fn free(&self, id: TaskId<TASK_SIZE>, entry: &PoolTask<TASK_SIZE>) {
+    fn free(&self, id: TaskId<'s, TASK_SIZE>, entry: &PoolTask<'s, TASK_SIZE>) {
         entry.clear();
         self.pool.free(id);
         self.slot_waiter.wake_by_ref();
     }
 
-    fn drop_join(&self, id: TaskId<TASK_SIZE>) {
+    fn drop_join(&self, id: TaskId<'s, TASK_SIZE>) {
         let Some(entry) = self.pool.get_versioned(id) else {
             return;
         };
@@ -196,8 +193,8 @@ pub(crate) struct JoinHandle<
     const ROOT_TASK_SIZE: usize,
     Fut: Future,
 > {
-    tasks: &'s Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
-    id: TaskId<TASK_SIZE>,
+    tasks: &'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    id: TaskId<'s, TASK_SIZE>,
     output: PhantomData<*const Fut>,
 }
 

@@ -14,7 +14,7 @@ use crate::{
 
 use super::{EventLoopExt, raw_accept, raw_socket};
 
-type Storage<E = u32> = LoopStorage<E, 1, 1, 0, 2048, 1, 2>;
+type Storage<'s, E = u32> = LoopStorage<'s, E, 1, 1, 0, 2048, 1, 2>;
 
 struct TempPath {
     bytes: [u8; 104],

@@ -4,26 +4,26 @@ use core::{
     task::{Context, Poll, Waker, ready},
 };
 
-use crate::{claimed::Claimed, data::type_erased_inline_future::TypeErasedInlineFuture};
+use crate::data::type_erased_inline_future::TypeErasedInlineFuture;
 
 #[must_use]
-pub(super) struct TaskEntry<const SIZE: usize> {
-    future: TypeErasedInlineFuture<SIZE>,
-    state: Cell<State<SIZE>>,
+pub(super) struct TaskEntry<'s, const SIZE: usize> {
+    future: TypeErasedInlineFuture<'s, SIZE>,
+    state: Cell<State<'s, SIZE>>,
 }
 
 #[derive(Clone, Copy)]
-enum State<const SIZE: usize> {
+enum State<'s, const SIZE: usize> {
     Empty,
-    Idle { poll: PollFn<SIZE> },
+    Idle { poll: PollFn<'s, SIZE> },
     Polling,
     Finished,
 }
 
-type PollFn<const SIZE: usize> =
-    unsafe fn(&TypeErasedInlineFuture<SIZE>, &mut Context<'_>) -> Poll<()>;
+type PollFn<'s, const SIZE: usize> =
+    unsafe fn(&TypeErasedInlineFuture<'s, SIZE>, &mut Context<'_>) -> Poll<()>;
 
-impl<const SIZE: usize> TaskEntry<SIZE> {
+impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
     pub(super) const fn new() -> Self {
         Self {
             future: TypeErasedInlineFuture::empty(),
@@ -31,14 +31,14 @@ impl<const SIZE: usize> TaskEntry<SIZE> {
         }
     }
 
-    pub(super) fn write_future<'s, Fut>(&self, claimed: Claimed<'s>, future: Fut)
+    pub(super) fn write_future<Fut>(&self, future: Fut)
     where
         Fut: Future + 's,
     {
         if !matches!(self.state.get(), State::Empty) {
             unreachable!("the task entry is already occupied");
         }
-        self.future.write_future(claimed, future);
+        self.future.write_future(future);
         self.state.set(State::Idle {
             poll: poll_future::<Fut, SIZE>,
         });
@@ -99,7 +99,7 @@ impl<const SIZE: usize> TaskEntry<SIZE> {
 ///
 /// `future` must hold a `Fut` that nothing else uses during the call.
 unsafe fn poll_future<Fut: Future, const SIZE: usize>(
-    future: &TypeErasedInlineFuture<SIZE>,
+    future: &TypeErasedInlineFuture<'_, SIZE>,
     cx: &mut Context<'_>,
 ) -> Poll<()> {
     // SAFETY: guaranteed by the caller, and the reference isn't used after this poll.
@@ -118,7 +118,7 @@ mod tests {
 
     use crate::{
         tasks::TaskEntry,
-        testing::{FixedFuture, FlagOnDrop, claimed_forever},
+        testing::{FixedFuture, FlagOnDrop},
     };
 
     #[test]
@@ -129,8 +129,8 @@ mod tests {
         const SIZE: usize = size_of::<FixedFuture<[u8; 100]>>();
         let bytes = TaskEntry::<SIZE>::new();
         let aligned = TaskEntry::<SIZE>::new();
-        bytes.write_future(claimed_forever(), FixedFuture::new([1u8; 100]));
-        aligned.write_future(claimed_forever(), FixedFuture::new((Align16, [2u8; 80])));
+        bytes.write_future(FixedFuture::new([1u8; 100]));
+        aligned.write_future(FixedFuture::new((Align16, [2u8; 80])));
         for entry in [&bytes, &aligned] {
             assert_eq!(entry.poll(Waker::noop()), Poll::Ready(()));
             entry.clear();
@@ -141,7 +141,7 @@ mod tests {
     fn dropping_drops_the_future_in_place() {
         static DROPPED: AtomicBool = AtomicBool::new(false);
         let entry = TaskEntry::<64>::new();
-        entry.write_future(claimed_forever(), FlagOnDrop::new(&DROPPED));
+        entry.write_future(FlagOnDrop::new(&DROPPED));
         entry.clear();
         assert!(DROPPED.load(Relaxed));
     }
@@ -149,9 +149,9 @@ mod tests {
     #[test]
     fn dropping_frees_the_entry_for_the_next_write() {
         let entry = TaskEntry::<64>::new();
-        entry.write_future(claimed_forever(), async {});
+        entry.write_future(async {});
         entry.clear();
-        entry.write_future(claimed_forever(), async {});
+        entry.write_future(async {});
         entry.clear();
     }
 }

@@ -4,11 +4,11 @@ use core::{
     task::{Poll, Waker},
 };
 
-use crate::{claimed::Claimed, data::pool::VersionedIndex, tasks::TaskEntry};
+use crate::{data::pool::VersionedIndex, tasks::TaskEntry};
 
 #[must_use]
-pub(super) struct PoolTask<const SIZE: usize> {
-    entry: TaskEntry<SIZE>,
+pub(super) struct PoolTask<'s, const SIZE: usize> {
+    entry: TaskEntry<'s, SIZE>,
     join: Cell<JoinState>,
 }
 
@@ -25,7 +25,7 @@ pub(super) enum Slot {
     Free,
 }
 
-impl<const SIZE: usize> PoolTask<SIZE> {
+impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
     pub(super) const fn new() -> Self {
         Self {
             entry: TaskEntry::new(),
@@ -33,12 +33,12 @@ impl<const SIZE: usize> PoolTask<SIZE> {
         }
     }
 
-    pub(super) fn write_future<'s, Fut>(&self, claimed: Claimed<'s>, future: Fut)
+    pub(super) fn write_future<Fut>(&self, future: Fut)
     where
         Fut: Future + 's,
     {
         self.join.set(JoinState::Attached);
-        self.entry.write_future(claimed, future);
+        self.entry.write_future(future);
     }
 
     pub(super) const fn has_task(&self) -> bool {
@@ -89,4 +89,4 @@ impl<const SIZE: usize> PoolTask<SIZE> {
     }
 }
 
-pub(super) type TaskId<const SIZE: usize> = VersionedIndex<PoolTask<SIZE>>;
+pub(super) type TaskId<'s, const SIZE: usize> = VersionedIndex<PoolTask<'s, SIZE>>;

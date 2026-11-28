@@ -10,7 +10,7 @@ use std::panic::catch_unwind;
 
 use externally_driven_async_rt::{EventLoop, EventLoopError, LoopStorage};
 
-type Storage = LoopStorage<(), 1, 1, 64, 256, 1, 1>;
+type Storage<'s> = LoopStorage<'s, (), 1, 1, 64, 256, 1, 1>;
 
 #[test]
 fn a_panicking_drain_poisons_the_loop() {

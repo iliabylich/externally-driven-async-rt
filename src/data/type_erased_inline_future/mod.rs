@@ -1,18 +1,18 @@
 use core::{
     cell::{Cell, UnsafeCell},
     future::Future,
+    marker::PhantomData,
     mem::MaybeUninit,
     pin::Pin,
     ptr::NonNull,
 };
 
-use crate::claimed::Claimed;
-
 #[repr(C, align(16))]
 #[must_use]
-pub(crate) struct TypeErasedInlineFuture<const SIZE: usize> {
+pub(crate) struct TypeErasedInlineFuture<'s, const SIZE: usize> {
     bytes: UnsafeCell<MaybeUninit<[u8; SIZE]>>,
     state: Cell<State>,
+    borrows: PhantomData<Cell<&'s ()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -25,17 +25,18 @@ enum State {
 
 type DropFn = unsafe fn(NonNull<()>);
 
-impl<const SIZE: usize> TypeErasedInlineFuture<SIZE> {
+impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
     pub(crate) const fn empty() -> Self {
         Self {
             bytes: UnsafeCell::new(MaybeUninit::uninit()),
             state: Cell::new(State::Empty),
+            borrows: PhantomData,
         }
     }
 
-    pub(crate) fn write_future<'a, Fut>(&self, _: Claimed<'a>, future: Fut)
+    pub(crate) fn write_future<Fut>(&self, future: Fut)
     where
-        Fut: Future + 'a,
+        Fut: Future + 's,
     {
         const {
             assert_fits::<Fut, SIZE>();
@@ -62,8 +63,9 @@ impl<const SIZE: usize> TypeErasedInlineFuture<SIZE> {
             unreachable!("only a future can be polled");
         };
         // SAFETY: the caller guarantees that the bytes hold a `Fut` and that nothing else uses
-        // it. The `Claimed` taken by `write_future` guarantees that the bytes aren't moved or
-        // reused before the future is dropped, so pinning holds.
+        // it. Nothing in the crate moves a `TypeErasedInlineFuture` that holds a value: they live
+        // in a `LoopStorage` that `EventLoop::new` mutably borrows for the rest of its life, and
+        // `EventLoop`'s `drop` clears them, so pinning holds.
         unsafe { Pin::new_unchecked(self.as_ptr::<Fut>().as_mut()) }
     }
 
@@ -106,8 +108,8 @@ impl<const SIZE: usize> TypeErasedInlineFuture<SIZE> {
         self.state.set(State::Dropping);
         // SAFETY: `drop` was stored by the write of the value that is in the bytes, and the
         // state is `Dropping` while it drops, so it's dropped exactly once. A reference from
-        // `future_mut` is never used after `clear` (its contract), and the `Claimed<'a>` taken by
-        // `write_future` guarantees that this happens before `'a` ends.
+        // `future_mut` is never used after `clear` (its contract). The value borrows only for
+        // `'s`, which is still alive while `self` is used.
         unsafe { drop(self.as_ptr::<()>()) };
         self.state.set(State::Empty);
     }

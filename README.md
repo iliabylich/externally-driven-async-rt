@@ -51,7 +51,7 @@ const TIMERS: usize = 1;
 const FDS: usize = 1;
 
 type Event = &'static str;
-type Storage = LoopStorage<Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
+type Storage<'s> = LoopStorage<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut storage = Storage::new();

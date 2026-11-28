@@ -17,7 +17,7 @@ use crate::{
 
 use super::{EventLoopExt, FdExt, socketpair};
 
-type Storage<E> = LoopStorage<E, 1, 1, 0, 1024, 1, 1>;
+type Storage<'s, E> = LoopStorage<'s, E, 1, 1, 0, 1024, 1, 1>;
 
 async fn read_some(io: &IoWaiter, fd: &OwnedFd) -> rustix::io::Result<usize> {
     let mut buf = [0; 64];

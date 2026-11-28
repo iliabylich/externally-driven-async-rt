@@ -22,7 +22,7 @@ use crate::{
 
 use super::{EventLoopExt, FdExt, raw_accept, raw_socket};
 
-type Storage<E = u32> = LoopStorage<E, 1, 1, 1024, 2048, 1, 3>;
+type Storage<'s, E = u32> = LoopStorage<'s, E, 1, 1, 1024, 2048, 1, 3>;
 
 const LOCALHOST: SocketAddr =
     SocketAddr::new(core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST), 0);

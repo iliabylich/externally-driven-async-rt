@@ -1,9 +1,7 @@
 use core::{future::Future, time::Duration};
 
 use crate::{
-    Either2, NotEnoughResources,
-    claimed::Claimed,
-    select2,
+    Either2, NotEnoughResources, select2,
     selector::Selector,
     storage::LoopStorage,
     tasks::{SlotWaiterTakenError, TaskReservation},
@@ -28,9 +26,9 @@ pub struct Context<
     const TIMERS: usize,
     const FDS: usize,
 > {
-    pub(crate) storage: &'s LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    pub(crate) storage:
+        &'s LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
     pub(crate) selector: &'s Selector,
-    pub(crate) claimed: Claimed<'s>,
 }
 
 impl<
@@ -81,7 +79,7 @@ impl<
         F: FnOnce(Self) -> Fut,
         Fut: Future + 's,
     {
-        self.storage.tasks.spawn(self.claimed, f(*self))
+        self.storage.tasks.spawn(f(*self))
     }
 
     /// Reserves a task slot.
@@ -107,7 +105,7 @@ impl<
             SlotWaiterTakenError,
         >,
     > + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
-        self.storage.tasks.reserve(self.claimed)
+        self.storage.tasks.reserve()
     }
 
     /// Sleeps for `duration`.
@@ -225,14 +223,13 @@ mod tests {
         time::Instant,
     };
 
-    type Storage = LoopStorage<u32, 3, 3, 256, 512, 3, 1>;
+    type Storage<'s> = LoopStorage<'s, u32, 3, 3, 256, 512, 3, 1>;
 
     #[test]
     fn future_finishing_first_wins() {
         let mut storage = Storage::new();
-        // SAFETY: every task is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
+        let ctx = storage.claim(Selector::new().unwrap()).unwrap();
+        ctx.storage.tasks.spawn_root(async move {
             let result = ctx
                 .timeout(Duration::from_secs(60), ctx.notified())
                 .await
@@ -262,9 +259,8 @@ mod tests {
             fake_instant(&NOW)
         }
         let mut storage = Storage::with_clock(now);
-        // SAFETY: every task is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
+        let ctx = storage.claim(Selector::new().unwrap()).unwrap();
+        ctx.storage.tasks.spawn_root(async move {
             let result = ctx
                 .timeout(Duration::from_millis(10), async {
                     let _flag = FlagOnDrop::new(&DROPPED);
@@ -294,8 +290,7 @@ mod tests {
     #[test]
     fn ready_future_beats_a_zero_timeout() {
         let mut storage = Storage::new();
-        // SAFETY: every task is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
+        let ctx = storage.claim(Selector::new().unwrap()).unwrap();
         let mut cx = Context::from_waker(Waker::noop());
         let mut timeout = pin!(ctx.timeout(Duration::ZERO, async {
             let value = 1;
@@ -313,8 +308,7 @@ mod tests {
     #[test]
     fn pending_pinned_future_keeps_its_timer_until_dropped() {
         let mut storage = Storage::new();
-        // SAFETY: every task is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
+        let ctx = storage.claim(Selector::new().unwrap()).unwrap();
         let mut cx = Context::from_waker(Waker::noop());
         {
             let mut timeout = pin!(ctx.timeout(Duration::from_secs(60), async {
@@ -337,9 +331,8 @@ mod tests {
             fake_instant(&NOW)
         }
         let mut storage = Storage::with_clock(now);
-        // SAFETY: every task is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
+        let ctx = storage.claim(Selector::new().unwrap()).unwrap();
+        ctx.storage.tasks.spawn_root(async move {
             let handles = [300, 100, 200].map(|ms| {
                 ctx.spawn(async move |ctx| {
                     ctx.sleep(Duration::from_millis(ms)).await.unwrap();

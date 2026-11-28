@@ -66,7 +66,7 @@ impl<
     ///    `storage` is moved or dropped.
     /// 2. The returned event loop must be dropped, not leaked (e.g. with [`core::mem::forget`]).
     pub unsafe fn new<F, Fut>(
-        storage: &'s mut LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        storage: &'s mut LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         f: F,
     ) -> Result<Self, EventLoopError>
     where
@@ -74,15 +74,14 @@ impl<
         Fut: Future<Output = ()> + 's,
     {
         let selector = Selector::new()?;
-        // SAFETY: the caller guarantees that the returned event loop is dropped, and its `drop`
-        // drops every task. The borrow checker makes that happen before `'s` ends, and
-        // `storage` stays borrowed until then, so it isn't moved or dropped earlier.
-        let ctx = unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;
+        let ctx = storage
+            .claim(selector)
+            .ok_or(EventLoopError::StorageAlreadyUsed)?;
         let event_loop = Self {
             ctx,
             state: LoopState::Running,
         };
-        ctx.storage.tasks.spawn_root(ctx.claimed, f(ctx));
+        ctx.storage.tasks.spawn_root(f(ctx));
         if ctx.storage.tasks.run_ready() == Ran::RootFinished {
             return Err(EventLoopError::RootFinished);
         }
