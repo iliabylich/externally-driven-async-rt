@@ -23,12 +23,9 @@ The whole concept of the library is to define an async closure, wrap it with the
     + can be driven with [`EventLoop::drain_events_without_blocking`]
     + events dispatched by tasks can be popped between drains with [`EventLoop::events`]
 + [`LoopStorage`] - the storage
+    + also holds the epoll/kqueue instance, which [`EventLoop::new`] creates
     + borrowed mutably by the [`EventLoop`], so it can live on the stack, in a `Box`, or in a `static` that hands out a `&'static mut` (a `Mutex` or a `static mut` accessed through `&raw mut`)
     + can be used by only one [`EventLoop`] ever, creating a second one with the same storage returns [`EventLoopError::StorageAlreadyUsed`], even after the first one is dropped
-+ [`Selector`]
-    + a `cfg(target_os)`-selected selector, epoll or kqueue
-    + create it with [`Selector::new`] and pass it to [`EventLoop::new`], it must outlive the [`EventLoop`]
-    + it's fully managed by [`EventLoop`], you don't need to call anything else on it
 + [`Context`] - a shared handle to interact with the event loop
     + provides methods like [`Context::spawn`], [`Context::sleep`]
     + is an argument of most network related operations like [`net::TcpStream::connect`]
@@ -43,7 +40,7 @@ The whole concept of the library is to define an async closure, wrap it with the
 ```rust,no_run
 use core::time::Duration;
 
-use externally_driven_async_rt::{EventLoop, LoopStorage, Selector};
+use externally_driven_async_rt::{EventLoop, LoopStorage};
 use rustix::event::{PollFd, PollFlags, poll};
 
 const EVENTS: usize = 1;
@@ -58,10 +55,9 @@ type Storage = LoopStorage<Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIME
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut storage = Storage::new();
-    let mut selector = Selector::new()?;
     // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| loop {
+        EventLoop::new(&mut storage, async |ctx| loop {
             ctx.sleep(Duration::from_secs(1)).await.unwrap();
             ctx.dispatch("hello").unwrap();
         })

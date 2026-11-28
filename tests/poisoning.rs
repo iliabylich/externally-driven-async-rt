@@ -8,17 +8,16 @@ use core::{
 
 use std::panic::catch_unwind;
 
-use externally_driven_async_rt::{EventLoop, EventLoopError, LoopStorage, Selector};
+use externally_driven_async_rt::{EventLoop, EventLoopError, LoopStorage};
 
 type Storage = LoopStorage<(), 1, 1, 64, 256, 1, 1>;
 
 #[test]
 fn a_panicking_drain_poisons_the_loop() {
     let mut storage = Storage::new();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             ctx.notified().await;
             panic!("the root panics");
         })
@@ -68,10 +67,9 @@ fn dropping_a_poisoned_loop_drops_the_panicked_future() {
     let mut storage = Storage::new();
     let dropped = Cell::new(false);
     let waker = Cell::new(None);
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, |_| PanicsOnSecondPoll {
+        EventLoop::new(&mut storage, |_| PanicsOnSecondPoll {
             waker: &waker,
             polled: false,
             _flag: FlagOnDrop(&dropped),
@@ -109,10 +107,9 @@ fn a_task_future_that_panics_in_drop_is_dropped_once() {
 
     let mut storage = Storage::new();
     let drops = Cell::new(0);
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             ctx.notified().await;
             let _join = ctx.spawn(|_| PanicsOnDrop(&drops)).unwrap();
             core::future::pending::<()>().await;

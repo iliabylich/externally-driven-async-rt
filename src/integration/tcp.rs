@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use crate::{
-    EventLoop, LoopStorage, NotEnoughResources, Selector,
+    EventLoop, LoopStorage, NotEnoughResources,
     io::{AsyncRead, AsyncWrite},
     net::{NetError, TcpListener, TcpStream},
     testing::{EventLoopTestingExt, assert_yields},
@@ -39,10 +39,9 @@ fn raw_listener() -> (OwnedFd, SocketAddr) {
 fn echo_with_a_raw_peer() {
     let mut storage = Storage::new();
     let (listener, addr) = raw_listener();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
             assert_eq!(stream.peer_addr().unwrap(), addr);
             assert!(stream.local_addr().unwrap().ip().is_loopback());
@@ -75,10 +74,9 @@ fn echo_with_a_raw_peer() {
 fn listener_accepts_a_raw_client() {
     let mut storage = Storage::new();
     let listening = Cell::new(None);
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let mut listener = TcpListener::bind(&ctx, LOCALHOST).unwrap();
             listening.set(Some(listener.local_addr().unwrap()));
             let (mut stream, peer) = listener.accept().await.unwrap();
@@ -112,10 +110,9 @@ fn listener_accepts_a_raw_client() {
 #[test]
 fn connect_to_a_closed_port_fails() {
     let mut storage: Storage<NetError> = Storage::new();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let addr = TcpListener::bind(&ctx, LOCALHOST)
                 .unwrap()
                 .local_addr()
@@ -137,10 +134,9 @@ fn borrowed_halves_read_and_write_concurrently_in_one_task() {
     const LEN: usize = 1 << 20;
     const CHUNK: usize = 512;
     let mut storage = Storage::new();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let mut listener = TcpListener::bind(&ctx, LOCALHOST).unwrap();
             let addr = listener.local_addr().unwrap();
             let handle = ctx
@@ -214,10 +210,9 @@ fn borrowed_halves_read_and_write_concurrently_in_one_task() {
 fn listener_binds_to_ipv6() {
     let mut storage = Storage::new();
     let localhost = SocketAddr::new(core::net::IpAddr::V6(core::net::Ipv6Addr::LOCALHOST), 0);
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let listener = TcpListener::bind(&ctx, localhost).unwrap();
             assert!(listener.local_addr().unwrap().is_ipv6());
             ctx.dispatch(1).unwrap();
@@ -231,10 +226,9 @@ fn listener_binds_to_ipv6() {
 #[test]
 fn one_fd_slot_holds_one_socket_at_a_time() {
     let mut storage: LoopStorage<u32, 1, 1, 0, 1024, 1, 1> = LoopStorage::new();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             for _ in 0..3 {
                 drop(TcpListener::bind(&ctx, LOCALHOST).unwrap());
             }
@@ -255,10 +249,9 @@ fn one_fd_slot_holds_one_socket_at_a_time() {
 fn split_halves_wait_for_readiness_and_try_io() {
     let mut storage = Storage::new();
     let (listener, addr) = raw_listener();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
             let (mut rx, mut tx) = stream.split();
             let mut buf = [0; 5];
@@ -287,10 +280,9 @@ fn split_halves_wait_for_readiness_and_try_io() {
 fn set_keepalive_on_a_connected_stream() {
     let mut storage = Storage::new();
     let (listener, addr) = raw_listener();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let stream = TcpStream::connect(&ctx, addr).await.unwrap();
             stream
                 .set_keepalive(Duration::from_secs(1), Duration::from_secs(1), 2)

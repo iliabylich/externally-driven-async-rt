@@ -57,7 +57,7 @@ impl<
     /// Returns an error if:
     ///
     /// 1. `storage` has already been used by another event loop, `f` isn't called then
-    /// 2. epoll/kqueue returned an error during initial poll
+    /// 2. creating the epoll/kqueue instance failed, or it returned an error during initial poll
     /// 3. given future completed during initial poll.
     ///
     /// # Safety
@@ -67,15 +67,13 @@ impl<
     /// 2. The returned event loop must be dropped, not leaked (e.g. with [`core::mem::forget`]).
     pub unsafe fn new<F, Fut>(
         storage: &'sel mut LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-        selector: &'sel mut Selector,
         f: F,
     ) -> Result<Self, EventLoopError>
     where
         F: FnOnce(Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
         Fut: Future<Output = ()> + 'sel,
     {
-        let storage: &'sel LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> =
-            storage;
+        let selector = Selector::new()?;
         // SAFETY: the caller guarantees that every waker is dropped before `storage` is moved or
         // dropped. The caller also guarantees that the returned event loop is dropped, and its
         // `drop` drops every task. The borrow checker makes that happen before `'sel` ends, and

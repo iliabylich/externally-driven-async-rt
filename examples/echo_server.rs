@@ -10,7 +10,7 @@ use core::{net::SocketAddr, time::Duration};
 use std::os::fd::AsFd;
 
 use externally_driven_async_rt::{
-    EventLoopError, Selector,
+    EventLoopError,
     io::{AsyncRead, AsyncWriteExt, WriteAllError},
     net::{NetError, TcpListener},
 };
@@ -208,10 +208,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = async move |ctx: Context<'_>| {
         accept_loop(&ctx, addr).await;
     };
-    let mut selector = Selector::new()?;
     let mut server = Server::default();
     // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
-    let mut event_loop = unsafe { EventLoop::new(&mut storage, &mut selector, root) }?;
+    let mut event_loop = unsafe { EventLoop::new(&mut storage, root) }?;
     for event in event_loop.events() {
         server.on_event(event);
     }

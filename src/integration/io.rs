@@ -8,7 +8,7 @@ use core::{
 use rustix::fd::{AsFd, OwnedFd};
 
 use crate::{
-    EventLoop, LoopStorage, NotEnoughResources, Selector,
+    EventLoop, LoopStorage, NotEnoughResources,
     io::IoWaiter,
     net::NetError,
     selector::Direction,
@@ -35,10 +35,9 @@ fn data_written_before_registration_is_read_right_away() {
     let mut storage: Storage<u32> = Storage::new();
     let (rx, tx) = socketpair();
     rustix::io::write(&tx, b"abc").unwrap();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             let io = io_waiters.register(ctx.selector, rx.as_fd()).unwrap();
             let n = read_some(io, &rx).await.unwrap();
@@ -55,10 +54,9 @@ fn data_written_before_registration_is_read_right_away() {
 fn read_waits_until_the_peer_writes() {
     let mut storage: Storage<u32> = Storage::new();
     let (rx, tx) = socketpair();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             let io = io_waiters.register(ctx.selector, rx.as_fd()).unwrap();
             let n = read_some(io, &rx).await.unwrap();
@@ -79,10 +77,9 @@ fn write_waits_on_a_full_buffer() {
     let mut storage: Storage<u32> = Storage::new();
     let (tx, rx) = socketpair();
     tx.fill_send_buffer();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             let io = io_waiters.register(ctx.selector, tx.as_fd()).unwrap();
             let n = write_some(io, &tx).await.unwrap();
@@ -103,10 +100,9 @@ fn read_and_write_wait_on_one_fd_at_the_same_time() {
     let mut storage: Storage<u32> = Storage::new();
     let (a, b) = socketpair();
     a.fill_send_buffer();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             let io = io_waiters.register(ctx.selector, a.as_fd()).unwrap();
             let mut read = pin!(read_some(io, &a));
@@ -147,10 +143,9 @@ fn read_and_write_wait_on_one_fd_at_the_same_time() {
 fn registering_more_than_fds_fds_fails_until_one_is_deregistered() {
     let mut storage: Storage<u32> = Storage::new();
     let (a, b) = socketpair();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             io_waiters.register(ctx.selector, a.as_fd()).unwrap();
             assert_eq!(
@@ -172,10 +167,9 @@ fn registering_more_than_fds_fds_fails_until_one_is_deregistered() {
 fn closed_and_reused_fd_number_does_not_affect_the_new_socket() {
     let mut storage: Storage<()> = Storage::new();
     let new_tx = Cell::new(None);
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let io_waiters = &ctx.storage.io_waiters;
             let (old_rx, _old_tx) = socketpair();
             io_waiters.register(ctx.selector, old_rx.as_fd()).unwrap();

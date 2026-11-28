@@ -6,7 +6,7 @@ use rustix::{
 };
 
 use crate::{
-    EventLoop, LoopStorage, Selector,
+    EventLoop, LoopStorage,
     io::{AsyncRead, AsyncWrite},
     net::{NetError, UnixDatagram, UnixListener, UnixStream},
     testing::{EventLoopTestingExt, assert_yields},
@@ -75,10 +75,9 @@ fn stream_echo_with_a_raw_peer() {
     let listener = raw_socket(AddressFamily::UNIX, SocketType::STREAM);
     rustix::net::bind(&listener, &server_addr).unwrap();
     rustix::net::listen(&listener, 1).unwrap();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut stream = UnixStream::connect(&ctx, &server_addr).await.unwrap();
             assert_eq!(path_of(&stream.peer_addr().unwrap()), path_of(&server_addr));
             stream.write(b"hello").await.unwrap();
@@ -111,10 +110,9 @@ fn listener_accepts_a_raw_client() {
     let mut storage = Storage::new();
     let path = TempPath::new("listener");
     let listener_addr = path.addr();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut listener = UnixListener::bind(&ctx, &listener_addr).unwrap();
             assert_eq!(
                 path_of(&listener.local_addr().unwrap()),
@@ -151,10 +149,9 @@ fn datagram_round_trip_with_a_raw_peer() {
     let (ours_addr, theirs_addr) = (ours.addr(), theirs.addr());
     let peer = raw_socket(AddressFamily::UNIX, SocketType::DGRAM);
     rustix::net::bind(&peer, &theirs_addr).unwrap();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut socket = UnixDatagram::bind(&ctx, &ours_addr).unwrap();
             assert_eq!(path_of(&socket.local_addr().unwrap()), path_of(&ours_addr));
             let mut buf = [0; 64];
@@ -192,10 +189,9 @@ fn unbound_datagram_sender_has_an_unnamed_address() {
     let mut storage = Storage::new();
     let path = TempPath::new("dgram-unbound");
     let bound_addr = path.addr();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut bound = UnixDatagram::bind(&ctx, &bound_addr).unwrap();
             let mut unbound = UnixDatagram::unbound(&ctx).unwrap();
             unbound.send_to(b"hi", &bound_addr).await.unwrap();
@@ -216,10 +212,9 @@ fn connect_to_a_missing_path_fails() {
     let mut storage: Storage<NetError> = Storage::new();
     let path = TempPath::new("missing");
     let addr = path.addr();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let err = UnixStream::connect(&ctx, &addr).await.err().unwrap();
             ctx.dispatch(err).unwrap();
             pending::<()>().await;
@@ -237,10 +232,9 @@ fn stream_halves_echo_with_a_raw_peer() {
     let listener = raw_socket(AddressFamily::UNIX, SocketType::STREAM);
     rustix::net::bind(&listener, &server_addr).unwrap();
     rustix::net::listen(&listener, 1).unwrap();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut stream = UnixStream::connect(&ctx, &server_addr).await.unwrap();
             let (mut read, mut write) = stream.split();
             write.write(b"ping").await.unwrap();

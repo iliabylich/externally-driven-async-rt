@@ -27,6 +27,7 @@ pub struct LoopStorage<
     pub(crate) tasks: Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     pub(crate) notification: Notification,
     pub(crate) events: RingBuffer<E, EVENTS>,
+    selector: Option<Selector>,
 }
 
 impl<
@@ -51,6 +52,7 @@ impl<
             tasks: Tasks::new(),
             notification: Notification::new(),
             events: RingBuffer::new(),
+            selector: None,
         }
     }
 
@@ -60,19 +62,29 @@ impl<
     /// moved or dropped, and every task must be dropped before `'sel` ends and before the storage
     /// is moved or dropped.
     pub(crate) unsafe fn claim<'sel>(
-        &'sel self,
-        selector: &'sel Selector,
+        &'sel mut self,
+        selector: Selector,
     ) -> Option<(
         Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         RootSlot,
     )> {
+        if self.selector.is_some() {
+            return None;
+        }
+        self.selector = Some(selector);
+        let storage: &'sel Self = self;
+        let Some(selector) = &storage.selector else {
+            unreachable!("the selector has just been stored");
+        };
         // SAFETY: guaranteed by the caller.
-        let root = unsafe { self.tasks.claim() }?;
+        let Some(root) = (unsafe { storage.tasks.claim() }) else {
+            unreachable!("the tasks are claimed only together with the selector");
+        };
         let ctx = Context {
-            storage: self,
+            storage,
             selector,
-            // SAFETY: claiming the queue above fails unless this is the storage's first claim, so
-            // these tasks belong to this claim alone, and the caller guarantees that they are all
+            // SAFETY: the storage had no selector, so this is its first claim and these tasks
+            // belong to this claim alone, and the caller guarantees that they are all
             // dropped before `'sel` ends and before the storage is moved or dropped.
             claimed: unsafe { Claimed::new() },
         };

@@ -10,7 +10,7 @@ use rustix::{
 };
 
 use crate::{
-    EventLoop, LoopStorage, NotEnoughResources, Selector,
+    EventLoop, LoopStorage, NotEnoughResources,
     net::{NetError, UdpSocket},
     testing::{EventLoopTestingExt, assert_yields},
 };
@@ -32,10 +32,9 @@ fn raw_peer() -> (OwnedFd, SocketAddr) {
 fn round_trip_with_a_raw_peer() {
     let mut storage: Storage<u32> = Storage::new();
     let (peer, peer_addr) = raw_peer();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
             assert!(socket.local_addr().unwrap().port() != 0);
             let mut buf = [0; 64];
@@ -72,10 +71,9 @@ fn round_trip_with_a_raw_peer() {
 fn connected_socket_reports_a_refused_peer() {
     let mut storage: Storage<NetError> = Storage::new();
     let closed = raw_peer().1;
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+        EventLoop::new(&mut storage, async move |ctx| {
             let mut buf = [0; 8];
             let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
             socket.connect(closed).unwrap();
@@ -100,10 +98,9 @@ fn connected_socket_reports_a_refused_peer() {
 #[test]
 fn binding_more_sockets_than_fds_fails() {
     let mut storage: Storage<NetError> = Storage::new();
-    let mut selector = Selector::new().unwrap();
     // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
     let event_loop = unsafe {
-        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+        EventLoop::new(&mut storage, async |ctx| {
             let _first = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
             let err = UdpSocket::bind(&ctx, LOCALHOST).err().unwrap();
             ctx.dispatch(err).unwrap();

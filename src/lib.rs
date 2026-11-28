@@ -38,6 +38,5 @@ pub use context::{Context, MaybeTimedOut};
 pub use event_loop::{EventLoop, EventLoopError};
 pub use not_enough_resources::NotEnoughResources;
 pub use select::{Either2, Either3, select2, select3};
-pub use selector::Selector;
 pub use storage::LoopStorage;
 pub use tasks::{SlotWaiterTakenError, TaskReservation};
