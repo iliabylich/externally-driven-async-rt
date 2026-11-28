@@ -77,13 +77,12 @@ impl<
         // SAFETY: the caller guarantees that the returned event loop is dropped, and its `drop`
         // drops every task. The borrow checker makes that happen before `'s` ends, and
         // `storage` stays borrowed until then, so it isn't moved or dropped earlier.
-        let (ctx, root) =
-            unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;
+        let ctx = unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;
         let event_loop = Self {
             ctx,
             state: LoopState::Running,
         };
-        ctx.storage.tasks.spawn_root(root, ctx.claimed, f(ctx));
+        ctx.storage.tasks.spawn_root(ctx.claimed, f(ctx));
         if ctx.storage.tasks.run_ready() == Ran::RootFinished {
             return Err(EventLoopError::RootFinished);
         }

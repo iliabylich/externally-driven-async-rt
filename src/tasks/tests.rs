@@ -33,7 +33,7 @@ fn waker<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
 fn dropping_a_task_drops_its_future_and_finishes_it() {
     static DROPPED: AtomicBool = AtomicBool::new(false);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (id, _join) = tasks
         .spawn_task(claimed, FlagOnDrop::new(&DROPPED))
@@ -50,7 +50,7 @@ fn dropping_a_task_drops_its_future_and_finishes_it() {
 #[test]
 fn finished_task_id_never_matches_a_reused_slot() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (first, _) = tasks.spawn_task(claimed, async {}).unwrap();
     tasks.drop_all();
@@ -76,7 +76,7 @@ fn a_task_spawned_while_one_is_dropped_gets_another_slot() {
     }
 
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
 
     let (id, entry) = tasks.pool.alloc().unwrap();
@@ -91,7 +91,7 @@ fn a_task_spawned_while_one_is_dropped_gets_another_slot() {
 #[test]
 fn full_size_futures_in_neighbouring_slots_do_not_overlap() {
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let ids = [1u8, 2].map(|byte| {
         let data = [byte; 1024 - 16];
@@ -124,14 +124,14 @@ fn root_region_holds_a_root_bigger_than_a_slab_block() {
 
     static DROPPED: AtomicBool = AtomicBool::new(false);
     let tasks = &Tasks::<2, 1024, 9216>::new();
-    let (scope, root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
 
     let big_root = BigRoot {
         data: [3; 9000],
         _flag: FlagOnDrop::new(&DROPPED),
     };
-    tasks.spawn_root(root, claimed, big_root);
+    tasks.spawn_root(claimed, big_root);
     let _ = tasks.spawn_task(claimed, async {}).unwrap();
     assert_eq!(tasks.run_ready(), Ran::Progress);
     assert!(tasks.root.has_task());
@@ -150,7 +150,7 @@ fn counting(polls: &Cell<u32>) -> impl Future<Output = ()> {
 #[test]
 fn a_stale_wake_of_a_freed_slot_polls_nothing() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (id, _join) = tasks.spawn_task(claimed, async {}).unwrap();
     let waker = waker(tasks, id);
@@ -164,7 +164,7 @@ fn a_stale_wake_of_a_freed_slot_polls_nothing() {
 fn a_stale_wake_of_a_reserved_slot_is_skipped() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (id, join) = tasks.spawn_task(claimed, async {}).unwrap();
     drop(join);
@@ -182,7 +182,7 @@ fn a_stale_wake_of_a_reserved_slot_is_skipped() {
 fn a_stale_wake_of_a_reused_slot_polls_its_new_task() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (id, join) = tasks.spawn_task(claimed, async {}).unwrap();
     drop(join);
@@ -199,7 +199,7 @@ fn a_stale_wake_of_a_reused_slot_polls_its_new_task() {
 fn task_woken_during_its_poll_is_polled_again_in_the_same_run() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let _ = tasks
         .spawn_task(claimed, {
@@ -220,7 +220,7 @@ fn task_woken_during_its_poll_is_polled_again_in_the_same_run() {
 fn task_spawned_during_a_poll_runs_in_the_same_run() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let child = counting(&polls);
     let _ = tasks
@@ -236,7 +236,7 @@ fn task_spawned_during_a_poll_runs_in_the_same_run() {
 fn join_waiter_is_woken_when_the_task_finishes() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (waiter, _) = tasks.spawn_task(claimed, counting(&polls)).unwrap();
     let mut join = pin!(tasks.spawn(claimed, ready(())).unwrap());
@@ -253,9 +253,9 @@ fn join_waiter_is_woken_when_the_task_finishes() {
 fn root_finishing_stops_the_run() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 64>::new();
-    let (scope, root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
-    tasks.spawn_root(root, claimed, async {});
+    tasks.spawn_root(claimed, async {});
     let _ = tasks.spawn_task(claimed, counting(&polls)).unwrap();
     assert_eq!(tasks.run_ready(), Ran::RootFinished);
     assert_eq!(polls.get(), 0);
@@ -266,7 +266,7 @@ fn root_finishing_stops_the_run() {
 fn releasing_a_slot_wakes_the_slot_waiter() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (waiter, _) = tasks.spawn_task(claimed, counting(&polls)).unwrap();
     let _ = tasks.run_ready();
@@ -282,7 +282,7 @@ fn releasing_a_slot_wakes_the_slot_waiter() {
 fn finishing_a_task_wakes_the_slot_waiter() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let (waiter, _) = tasks.spawn_task(claimed, counting(&polls)).unwrap();
     let _ = tasks.run_ready();
@@ -295,7 +295,7 @@ fn finishing_a_task_wakes_the_slot_waiter() {
 #[test]
 fn join_is_pending_until_the_task_finishes() {
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     let mut join = pin!(tasks.spawn(claimed, ready(5)).unwrap());
@@ -307,7 +307,7 @@ fn join_is_pending_until_the_task_finishes() {
 #[test]
 fn joining_a_finished_task_resolves_immediately() {
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     let join = tasks.spawn(claimed, ready(5)).unwrap();
@@ -318,7 +318,7 @@ fn joining_a_finished_task_resolves_immediately() {
 #[test]
 fn a_finished_task_keeps_its_slot_until_joined() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     let join = tasks.spawn(claimed, ready(())).unwrap();
@@ -332,7 +332,7 @@ fn a_finished_task_keeps_its_slot_until_joined() {
 fn dropping_a_polled_join_drops_its_join_waiter() {
     let drops = Cell::new(0);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     {
         let waker = counting_waker(&drops);
@@ -347,7 +347,7 @@ fn dropping_a_polled_join_drops_its_join_waiter() {
 fn dropping_a_join_detaches_the_task() {
     let ran = Cell::new(false);
     let tasks = &Tasks::<2, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     let join = tasks.spawn(claimed, async { ran.set(true) }).unwrap();
@@ -360,7 +360,7 @@ fn dropping_a_join_detaches_the_task() {
 #[test]
 fn dropping_an_unpolled_join_detaches_the_task() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     drop(tasks.spawn(claimed, async {}).unwrap());
     let _ = tasks.run_ready();
@@ -371,7 +371,7 @@ fn dropping_an_unpolled_join_detaches_the_task() {
 fn dropping_the_join_of_a_finished_task_drops_its_output() {
     static DROPPED: AtomicBool = AtomicBool::new(false);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let join = tasks
         .spawn(claimed, async { [FlagOnDrop::new(&DROPPED)] })
@@ -387,7 +387,7 @@ fn dropping_the_join_of_a_finished_task_drops_its_output() {
 fn dropping_all_drops_unjoined_outputs() {
     static DROPPED: AtomicBool = AtomicBool::new(false);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let _join = tasks
         .spawn(claimed, async { [FlagOnDrop::new(&DROPPED)] })
@@ -402,7 +402,7 @@ fn dropping_all_drops_unjoined_outputs() {
 fn a_task_can_spawn_and_join_a_task() {
     let step = &Cell::new(0);
     let tasks = &Tasks::<3, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let _ = tasks
         .spawn_task(claimed, async move {
@@ -428,7 +428,7 @@ fn a_task_can_spawn_and_join_a_task() {
 #[test]
 fn reserve_waits_until_a_task_finishes() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     drop(tasks.spawn(claimed, async {}).unwrap());
@@ -443,7 +443,7 @@ fn reserve_waits_until_a_task_finishes() {
 #[test]
 fn a_second_reserve_gets_an_error() {
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let mut cx = Context::from_waker(Waker::noop());
     drop(tasks.spawn(claimed, async {}).unwrap());
@@ -463,7 +463,7 @@ fn a_second_reserve_gets_an_error() {
 fn running_with_nothing_woken_is_idle() {
     let polls = Cell::new(0);
     let tasks = &Tasks::<1, 1024, 0>::new();
-    let (scope, _root) = TasksScope::new(tasks);
+    let scope = TasksScope::new(tasks);
     let claimed = scope.claimed();
     let _ = tasks.spawn_task(claimed, counting(&polls)).unwrap();
     assert_eq!(tasks.run_ready(), Ran::Progress);

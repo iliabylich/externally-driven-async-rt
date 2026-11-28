@@ -11,7 +11,6 @@ use core::{
     task::{Context, Poll, ready},
 };
 
-pub(crate) use self::wake_queue::RootSlot;
 use self::{
     pool_task::{PoolTask, Slot, TaskId},
     task_entry::TaskEntry,
@@ -40,7 +39,8 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    pub(crate) fn claim(&self) -> Option<RootSlot> {
+    #[must_use]
+    pub(crate) fn claim(&self) -> bool {
         self.queue.claim()
     }
 
@@ -99,7 +99,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         Ok((id, self.spawn_reserved(claimed, id, entry, future)))
     }
 
-    pub(crate) fn spawn_root<'s, Fut>(&'s self, _: RootSlot, claimed: Claimed<'s>, future: Fut)
+    pub(crate) fn spawn_root<'s, Fut>(&'s self, claimed: Claimed<'s>, future: Fut)
     where
         Fut: Future<Output = ()> + 's,
     {

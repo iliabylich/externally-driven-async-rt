@@ -5,7 +5,7 @@ use crate::{
     io::IoWaiters,
     notify::Notification,
     selector::Selector,
-    tasks::{RootSlot, Tasks},
+    tasks::Tasks,
     time::{Instant, Timers},
 };
 
@@ -62,10 +62,7 @@ impl<
     pub(crate) unsafe fn claim<'s>(
         &'s mut self,
         selector: Selector,
-    ) -> Option<(
-        Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-        RootSlot,
-    )> {
+    ) -> Option<Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>> {
         if self.selector.is_some() {
             return None;
         }
@@ -74,9 +71,9 @@ impl<
         let Some(selector) = &storage.selector else {
             unreachable!("the selector has just been stored");
         };
-        let Some(root) = storage.tasks.claim() else {
+        if !storage.tasks.claim() {
             unreachable!("the tasks are claimed only together with the selector");
-        };
+        }
         let ctx = Context {
             storage,
             selector,
@@ -85,7 +82,7 @@ impl<
             // dropped before `'s` ends and before the storage is moved or dropped.
             claimed: unsafe { Claimed::new() },
         };
-        Some((ctx, root))
+        Some(ctx)
     }
 }
 

@@ -230,9 +230,9 @@ mod tests {
     #[test]
     fn future_finishing_first_wins() {
         let mut storage = Storage::new();
-        // SAFETY: every task and waker is dropped by the end of the test, before `storage`.
-        let (ctx, root) = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(root, ctx.claimed, async move {
+        // SAFETY: every task is dropped by the end of the test, before `storage`.
+        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
+        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
             let result = ctx
                 .timeout(Duration::from_secs(60), ctx.notified())
                 .await
@@ -262,9 +262,9 @@ mod tests {
             fake_instant(&NOW)
         }
         let mut storage = Storage::with_clock(now);
-        // SAFETY: every task and waker is dropped by the end of the test, before `storage`.
-        let (ctx, root) = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(root, ctx.claimed, async move {
+        // SAFETY: every task is dropped by the end of the test, before `storage`.
+        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
+        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
             let result = ctx
                 .timeout(Duration::from_millis(10), async {
                     let _flag = FlagOnDrop::new(&DROPPED);
@@ -294,10 +294,8 @@ mod tests {
     #[test]
     fn ready_future_beats_a_zero_timeout() {
         let mut storage = Storage::new();
-        // SAFETY: every task and waker is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }
-            .unwrap()
-            .0;
+        // SAFETY: every task is dropped by the end of the test, before `storage`.
+        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
         let mut cx = Context::from_waker(Waker::noop());
         let mut timeout = pin!(ctx.timeout(Duration::ZERO, async {
             let value = 1;
@@ -315,10 +313,8 @@ mod tests {
     #[test]
     fn pending_pinned_future_keeps_its_timer_until_dropped() {
         let mut storage = Storage::new();
-        // SAFETY: every task and waker is dropped by the end of the test, before `storage`.
-        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }
-            .unwrap()
-            .0;
+        // SAFETY: every task is dropped by the end of the test, before `storage`.
+        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
         let mut cx = Context::from_waker(Waker::noop());
         {
             let mut timeout = pin!(ctx.timeout(Duration::from_secs(60), async {
@@ -341,9 +337,9 @@ mod tests {
             fake_instant(&NOW)
         }
         let mut storage = Storage::with_clock(now);
-        // SAFETY: every task and waker is dropped by the end of the test, before `storage`.
-        let (ctx, root) = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
-        ctx.storage.tasks.spawn_root(root, ctx.claimed, async move {
+        // SAFETY: every task is dropped by the end of the test, before `storage`.
+        let ctx = unsafe { storage.claim(Selector::new().unwrap()) }.unwrap();
+        ctx.storage.tasks.spawn_root(ctx.claimed, async move {
             let handles = [300, 100, 200].map(|ms| {
                 ctx.spawn(async move |ctx| {
                     ctx.sleep(Duration::from_millis(ms)).await.unwrap();

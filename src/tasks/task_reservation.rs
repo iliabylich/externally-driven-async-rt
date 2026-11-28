@@ -88,7 +88,7 @@ mod tests {
     fn spawning_runs_the_task() {
         static RAN: AtomicBool = AtomicBool::new(false);
         let tasks = &Tasks::<1, 64, 0>::new();
-        let (scope, _root) = TasksScope::new(tasks);
+        let scope = TasksScope::new(tasks);
         let claimed = scope.claimed();
         let (id, entry) = tasks.pool.alloc().unwrap();
         let mut handle = pin!(
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn dropping_frees_the_slot_and_wakes_the_waiter() {
         let tasks = &Tasks::<2, 64, 0>::new();
-        let (scope, _root) = TasksScope::new(tasks);
+        let scope = TasksScope::new(tasks);
         let claimed = scope.claimed();
         let (waiter, _) = tasks.spawn_task(claimed, pending::<()>()).unwrap();
         let _ = tasks.run_ready();
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn a_reserved_slot_is_not_handed_to_spawn() {
         let tasks = &Tasks::<1, 64, 0>::new();
-        let (scope, _root) = TasksScope::new(tasks);
+        let scope = TasksScope::new(tasks);
         let claimed = scope.claimed();
         let (id, entry) = tasks.pool.alloc().unwrap();
         let _reservation = TaskReservation::new(tasks, claimed, id, entry);

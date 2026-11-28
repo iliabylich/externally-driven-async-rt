@@ -28,15 +28,6 @@ pub(super) enum Woken {
     Task(u32),
 }
 
-#[must_use]
-pub(crate) struct RootSlot(());
-
-impl RootSlot {
-    const fn new() -> Self {
-        Self(())
-    }
-}
-
 impl<const N: usize> WakeQueue<N> {
     pub(super) const fn new() -> Self {
         const {
@@ -63,11 +54,11 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(super) fn claim(&self) -> Option<RootSlot> {
+    #[must_use]
+    pub(super) fn claim(&self) -> bool {
         self.owner
             .compare_exchange(UNCLAIMED, ThreadId::current().to_raw(), Relaxed, Relaxed)
-            .ok()
-            .map(|_| RootSlot::new())
+            .is_ok()
     }
 
     pub(super) fn waker(&self, idx: u32) -> Waker {
@@ -172,7 +163,7 @@ mod tests {
     #[test]
     fn waking_pushes_the_slot() {
         let q = &WakeQueue::<2>::new();
-        assert!(q.claim().is_some());
+        assert!(q.claim());
         let waker = q.waker(1);
         waker.wake_by_ref();
         assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
@@ -185,7 +176,7 @@ mod tests {
     #[test]
     fn duplicate_wakes_queue_the_slot_once() {
         let q = &WakeQueue::<2>::new();
-        assert!(q.claim().is_some());
+        assert!(q.claim());
         let waker = q.waker(0);
         waker.wake_by_ref();
         waker.wake_by_ref();
@@ -196,7 +187,7 @@ mod tests {
     #[test]
     fn waking_after_the_queue_was_mutated() {
         let q = &WakeQueue::<2>::new();
-        assert!(q.claim().is_some());
+        assert!(q.claim());
         let waker = q.waker(0);
         q.push(1);
         waker.wake_by_ref();
@@ -208,7 +199,7 @@ mod tests {
     #[test]
     fn dropping_does_not_wake() {
         let q = &WakeQueue::<2>::new();
-        assert!(q.claim().is_some());
+        assert!(q.claim());
         let waker = q.waker(0);
         drop(waker.clone());
         drop(waker);
@@ -218,14 +209,14 @@ mod tests {
     #[test]
     fn claiming_twice_fails() {
         let queue = WakeQueue::<1>::new();
-        assert!(queue.claim().is_some());
-        assert!(queue.claim().is_none());
+        assert!(queue.claim());
+        assert!(!queue.claim());
     }
 
     #[test]
     fn waking_the_root_queues_it_in_order() {
         let q = &WakeQueue::<2>::new();
-        assert!(q.claim().is_some());
+        assert!(q.claim());
         let root = q.root_waker();
         q.push(1);
         root.wake_by_ref();
