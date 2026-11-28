@@ -19,7 +19,7 @@ use crate::{
 /// [`EventLoop`](crate::EventLoop), otherwise waking panics.
 #[must_use]
 pub struct Context<
-    'sel,
+    's,
     E: 'static,
     const EVENTS: usize,
     const TASKS: usize,
@@ -28,13 +28,13 @@ pub struct Context<
     const TIMERS: usize,
     const FDS: usize,
 > {
-    pub(crate) storage: &'sel LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-    pub(crate) selector: &'sel Selector,
-    pub(crate) claimed: Claimed<'sel>,
+    pub(crate) storage: &'s LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    pub(crate) selector: &'s Selector,
+    pub(crate) claimed: Claimed<'s>,
 }
 
 impl<
-    'sel,
+    's,
     E: 'static,
     const EVENTS: usize,
     const TASKS: usize,
@@ -42,7 +42,7 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+> Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
     /// Pushes given `event` into the queue that [`EventLoop::events`](crate::EventLoop::events)
     /// pops from.
@@ -74,12 +74,12 @@ impl<
         f: F,
     ) -> Result<
         impl Future<Output = Fut::Output>
-        + use<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, F, Fut>,
+        + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, F, Fut>,
         NotEnoughResources,
     >
     where
         F: FnOnce(Self) -> Fut,
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         self.storage.tasks.spawn(self.claimed, f(*self))
     }
@@ -103,10 +103,10 @@ impl<
         &self,
     ) -> impl Future<
         Output = Result<
-            TaskReservation<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+            TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
             SlotWaiterTakenError,
         >,
-    > + use<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+    > + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
         self.storage.tasks.reserve(self.claimed)
     }
 
@@ -123,7 +123,7 @@ impl<
         &self,
         duration: Duration,
     ) -> impl Future<Output = Result<(), NotEnoughResources>>
-    + use<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+    + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
         let timers = &self.storage.timers;
         timers.sleep_until(timers.now().saturating_add(duration))
     }
@@ -164,7 +164,7 @@ impl<
     /// This method is cancel safe.
     pub fn notified(
         &self,
-    ) -> impl Future<Output = ()> + use<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+    ) -> impl Future<Output = ()> + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
     {
         self.storage.notification.notified()
     }

@@ -59,20 +59,20 @@ impl<
     /// # Safety
     ///
     /// Every waker created by the returned context's tasks must be dropped before the storage is
-    /// moved or dropped, and every task must be dropped before `'sel` ends and before the storage
+    /// moved or dropped, and every task must be dropped before `'s` ends and before the storage
     /// is moved or dropped.
-    pub(crate) unsafe fn claim<'sel>(
-        &'sel mut self,
+    pub(crate) unsafe fn claim<'s>(
+        &'s mut self,
         selector: Selector,
     ) -> Option<(
-        Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         RootSlot,
     )> {
         if self.selector.is_some() {
             return None;
         }
         self.selector = Some(selector);
-        let storage: &'sel Self = self;
+        let storage: &'s Self = self;
         let Some(selector) = &storage.selector else {
             unreachable!("the selector has just been stored");
         };
@@ -85,7 +85,7 @@ impl<
             selector,
             // SAFETY: the storage had no selector, so this is its first claim and these tasks
             // belong to this claim alone, and the caller guarantees that they are all
-            // dropped before `'sel` ends and before the storage is moved or dropped.
+            // dropped before `'s` ends and before the storage is moved or dropped.
             claimed: unsafe { Claimed::new() },
         };
         Some((ctx, root))

@@ -11,11 +11,11 @@ use super::{NetError, TcpStream, socket::Socket};
 
 /// A TCP listener.
 #[must_use]
-pub struct TcpListener<'sel, const FDS: usize> {
-    socket: Socket<'sel, FDS>,
+pub struct TcpListener<'s, const FDS: usize> {
+    socket: Socket<'s, FDS>,
 }
 
-impl<'sel, const FDS: usize> TcpListener<'sel, FDS> {
+impl<'s, const FDS: usize> TcpListener<'s, FDS> {
     /// Binds on a given address with `SO_REUSEADDR` set, starts listening.
     ///
     /// # Errors
@@ -29,7 +29,7 @@ impl<'sel, const FDS: usize> TcpListener<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
@@ -53,7 +53,7 @@ impl<'sel, const FDS: usize> TcpListener<'sel, FDS> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn accept(&mut self) -> Result<(TcpStream<'sel, FDS>, SocketAddr), NetError> {
+    pub async fn accept(&mut self) -> Result<(TcpStream<'s, FDS>, SocketAddr), NetError> {
         let (socket, addr) = self.socket.accept().await?;
         Ok((
             TcpStream::new(socket),

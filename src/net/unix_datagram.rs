@@ -6,11 +6,11 @@ use super::{NetError, socket::Socket};
 
 /// A Unix datagram socket.
 #[must_use]
-pub struct UnixDatagram<'sel, const FDS: usize> {
-    socket: Socket<'sel, FDS>,
+pub struct UnixDatagram<'s, const FDS: usize> {
+    socket: Socket<'s, FDS>,
 }
 
-impl<'sel, const FDS: usize> UnixDatagram<'sel, FDS> {
+impl<'s, const FDS: usize> UnixDatagram<'s, FDS> {
     /// Binds on a given address.
     ///
     /// # Errors
@@ -24,7 +24,7 @@ impl<'sel, const FDS: usize> UnixDatagram<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
@@ -50,7 +50,7 @@ impl<'sel, const FDS: usize> UnixDatagram<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
             &ctx.storage.io_waiters,

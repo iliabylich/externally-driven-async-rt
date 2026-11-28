@@ -16,7 +16,7 @@ use crate::{
 /// The main type, an event loop.
 #[must_use]
 pub struct EventLoop<
-    'sel,
+    's,
     E: 'static,
     const EVENTS: usize,
     const TASKS: usize,
@@ -25,7 +25,7 @@ pub struct EventLoop<
     const TIMERS: usize,
     const FDS: usize,
 > {
-    pub(crate) ctx: Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    pub(crate) ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
     state: LoopState,
 }
 
@@ -36,7 +36,7 @@ enum LoopState {
 }
 
 impl<
-    'sel,
+    's,
     E: 'static,
     const EVENTS: usize,
     const TASKS: usize,
@@ -44,7 +44,7 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> EventLoop<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+> EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
     /// Creates an event loop and polls given future, along with every task it wakes, until no
     /// task is woken.
@@ -66,17 +66,17 @@ impl<
     ///    `storage` is moved or dropped.
     /// 2. The returned event loop must be dropped, not leaked (e.g. with [`core::mem::forget`]).
     pub unsafe fn new<F, Fut>(
-        storage: &'sel mut LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        storage: &'s mut LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         f: F,
     ) -> Result<Self, EventLoopError>
     where
-        F: FnOnce(Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
-        Fut: Future<Output = ()> + 'sel,
+        F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
+        Fut: Future<Output = ()> + 's,
     {
         let selector = Selector::new()?;
         // SAFETY: the caller guarantees that every waker is dropped before `storage` is moved or
         // dropped. The caller also guarantees that the returned event loop is dropped, and its
-        // `drop` drops every task. The borrow checker makes that happen before `'sel` ends, and
+        // `drop` drops every task. The borrow checker makes that happen before `'s` ends, and
         // `storage` stays borrowed until then, so it isn't moved or dropped earlier.
         let (ctx, root) =
             unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;

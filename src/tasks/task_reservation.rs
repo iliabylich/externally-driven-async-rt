@@ -6,25 +6,25 @@ use crate::{
 /// A task reservation that can be used to spawn a task without waiting for a free slot.
 #[must_use = "a reservation holds a task slot until it is spawned into or dropped"]
 pub struct TaskReservation<
-    'sel,
+    's,
     const TASKS: usize,
     const TASK_SIZE: usize,
     const ROOT_TASK_SIZE: usize,
 > {
-    tasks: &'sel Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
-    claimed: Claimed<'sel>,
+    tasks: &'s Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    claimed: Claimed<'s>,
     id: TaskId<TASK_SIZE>,
-    entry: &'sel PoolTask<TASK_SIZE>,
+    entry: &'s PoolTask<TASK_SIZE>,
 }
 
-impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
-    TaskReservation<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
+    TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
 {
     pub(super) const fn new(
-        tasks: &'sel Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
-        claimed: Claimed<'sel>,
+        tasks: &'s Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+        claimed: Claimed<'s>,
         id: TaskId<TASK_SIZE>,
-        entry: &'sel PoolTask<TASK_SIZE>,
+        entry: &'s PoolTask<TASK_SIZE>,
     ) -> Self {
         Self {
             tasks,
@@ -46,9 +46,9 @@ impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usi
     pub fn spawn<Fut>(
         self,
         future: Fut,
-    ) -> impl Future<Output = Fut::Output> + use<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    ) -> impl Future<Output = Fut::Output> + use<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         let Self {
             tasks,

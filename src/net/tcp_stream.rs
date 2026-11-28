@@ -11,12 +11,12 @@ use super::{BorrowedReadHalf, BorrowedWriteHalf, NetError, socket::Socket};
 
 /// A TCP stream.
 #[must_use]
-pub struct TcpStream<'sel, const FDS: usize> {
-    socket: Socket<'sel, FDS>,
+pub struct TcpStream<'s, const FDS: usize> {
+    socket: Socket<'s, FDS>,
 }
 
-impl<'sel, const FDS: usize> TcpStream<'sel, FDS> {
-    pub(super) const fn new(socket: Socket<'sel, FDS>) -> Self {
+impl<'s, const FDS: usize> TcpStream<'s, FDS> {
+    pub(super) const fn new(socket: Socket<'s, FDS>) -> Self {
         Self { socket }
     }
 
@@ -37,7 +37,7 @@ impl<'sel, const FDS: usize> TcpStream<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::connect_stream(&ctx.storage.io_waiters, ctx.selector, &addr).await?;
@@ -99,8 +99,8 @@ impl<'sel, const FDS: usize> TcpStream<'sel, FDS> {
     pub const fn split(
         &mut self,
     ) -> (
-        BorrowedReadHalf<'_, 'sel, FDS>,
-        BorrowedWriteHalf<'_, 'sel, FDS>,
+        BorrowedReadHalf<'_, 's, FDS>,
+        BorrowedWriteHalf<'_, 's, FDS>,
     ) {
         (
             BorrowedReadHalf::new(&self.socket),

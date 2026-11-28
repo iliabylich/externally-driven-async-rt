@@ -28,8 +28,8 @@ const ROOT_TASK_SIZE: usize = 4096;
 const TIMERS: usize = 4;
 const FDS: usize = 5;
 
-type EventLoop<'sel> = externally_driven_async_rt::EventLoop<
-    'sel,
+type EventLoop<'s> = externally_driven_async_rt::EventLoop<
+    's,
     Event,
     EVENTS,
     TASKS,
@@ -38,8 +38,8 @@ type EventLoop<'sel> = externally_driven_async_rt::EventLoop<
     TIMERS,
     FDS,
 >;
-type Context<'sel> = externally_driven_async_rt::Context<
-    'sel,
+type Context<'s> = externally_driven_async_rt::Context<
+    's,
     Event,
     EVENTS,
     TASKS,
@@ -59,7 +59,7 @@ type Storage = externally_driven_async_rt::LoopStorage<
     FDS,
 >;
 
-type TcpStream<'sel> = externally_driven_async_rt::net::TcpStream<'sel, FDS>;
+type TcpStream<'s> = externally_driven_async_rt::net::TcpStream<'s, FDS>;
 
 #[derive(Default)]
 struct Server {

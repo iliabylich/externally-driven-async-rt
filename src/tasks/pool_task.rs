@@ -33,9 +33,9 @@ impl<const SIZE: usize> PoolTask<SIZE> {
         }
     }
 
-    pub(super) fn write_future<'sel, Fut>(&self, claimed: Claimed<'sel>, future: Fut)
+    pub(super) fn write_future<'s, Fut>(&self, claimed: Claimed<'s>, future: Fut)
     where
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         self.join.set(JoinState::Attached);
         self.entry.write_future(claimed, future);

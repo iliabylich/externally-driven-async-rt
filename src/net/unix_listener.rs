@@ -6,11 +6,11 @@ use super::{NetError, UnixStream, socket::Socket};
 
 /// A Unix stream listener.
 #[must_use]
-pub struct UnixListener<'sel, const FDS: usize> {
-    socket: Socket<'sel, FDS>,
+pub struct UnixListener<'s, const FDS: usize> {
+    socket: Socket<'s, FDS>,
 }
 
-impl<'sel, const FDS: usize> UnixListener<'sel, FDS> {
+impl<'s, const FDS: usize> UnixListener<'s, FDS> {
     /// Binds on a given address, starts listening.
     ///
     /// # Errors
@@ -24,7 +24,7 @@ impl<'sel, const FDS: usize> UnixListener<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
@@ -47,7 +47,7 @@ impl<'sel, const FDS: usize> UnixListener<'sel, FDS> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn accept(&mut self) -> Result<(UnixStream<'sel, FDS>, SocketAddrUnix), NetError> {
+    pub async fn accept(&mut self) -> Result<(UnixStream<'s, FDS>, SocketAddrUnix), NetError> {
         let (socket, addr) = self.socket.accept().await?;
         let addr = match addr {
             Some(addr) => addr.try_into()?,

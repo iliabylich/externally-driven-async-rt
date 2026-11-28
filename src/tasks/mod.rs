@@ -48,10 +48,10 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         unsafe { self.queue.claim() }
     }
 
-    pub(crate) async fn reserve<'sel>(
-        &'sel self,
-        claimed: Claimed<'sel>,
-    ) -> Result<TaskReservation<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError> {
+    pub(crate) async fn reserve<'s>(
+        &'s self,
+        claimed: Claimed<'s>,
+    ) -> Result<TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError> {
         if let Some((id, entry)) = self.pool.alloc() {
             return Ok(TaskReservation::new(self, claimed, id, entry));
         }
@@ -73,57 +73,53 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         Ok(TaskReservation::new(self, claimed, id, entry))
     }
 
-    pub(crate) fn spawn<'sel, Fut>(
-        &'sel self,
-        claimed: Claimed<'sel>,
+    pub(crate) fn spawn<'s, Fut>(
+        &'s self,
+        claimed: Claimed<'s>,
         future: Fut,
-    ) -> Result<JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
+    ) -> Result<JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
     where
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         let (_, join) = self.spawn_task(claimed, future)?;
         Ok(join)
     }
 
-    fn spawn_task<'sel, Fut>(
-        &'sel self,
-        claimed: Claimed<'sel>,
+    fn spawn_task<'s, Fut>(
+        &'s self,
+        claimed: Claimed<'s>,
         future: Fut,
     ) -> Result<
         (
             TaskId<TASK_SIZE>,
-            JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
+            JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
         ),
         NotEnoughResources,
     >
     where
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         let (id, entry) = self.pool.alloc().ok_or(NotEnoughResources::Tasks)?;
         Ok((id, self.spawn_reserved(claimed, id, entry, future)))
     }
 
-    pub(crate) fn spawn_root<'sel, Fut>(
-        &'sel self,
-        _: RootSlot,
-        claimed: Claimed<'sel>,
-        future: Fut,
-    ) where
-        Fut: Future<Output = ()> + 'sel,
+    pub(crate) fn spawn_root<'s, Fut>(&'s self, _: RootSlot, claimed: Claimed<'s>, future: Fut)
+    where
+        Fut: Future<Output = ()> + 's,
     {
         self.root.write_future(claimed, future);
         self.queue.push_root();
     }
 
-    fn spawn_reserved<'sel, Fut>(
-        &'sel self,
-        claimed: Claimed<'sel>,
+    fn spawn_reserved<'s, Fut>(
+        &'s self,
+        claimed: Claimed<'s>,
         id: TaskId<TASK_SIZE>,
-        entry: &'sel PoolTask<TASK_SIZE>,
+        entry: &'s PoolTask<TASK_SIZE>,
         future: Fut,
-    ) -> JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    ) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
-        Fut: Future + 'sel,
+        Fut: Future + 's,
     {
         entry.write_future(claimed, future);
         self.queue.push(id.idx);
@@ -198,13 +194,13 @@ pub(crate) enum Ran {
 
 #[must_use]
 pub(crate) struct JoinHandle<
-    'sel,
+    's,
     const TASKS: usize,
     const TASK_SIZE: usize,
     const ROOT_TASK_SIZE: usize,
     Fut: Future,
 > {
-    tasks: &'sel Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    tasks: &'s Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     id: TaskId<TASK_SIZE>,
     output: PhantomData<*const Fut>,
 }

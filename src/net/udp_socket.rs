@@ -11,11 +11,11 @@ use super::{NetError, socket::Socket};
 
 /// A UDP socket.
 #[must_use]
-pub struct UdpSocket<'sel, const FDS: usize> {
-    socket: Socket<'sel, FDS>,
+pub struct UdpSocket<'s, const FDS: usize> {
+    socket: Socket<'s, FDS>,
 }
 
-impl<'sel, const FDS: usize> UdpSocket<'sel, FDS> {
+impl<'s, const FDS: usize> UdpSocket<'s, FDS> {
     /// Binds on a given address.
     ///
     /// # Errors
@@ -29,7 +29,7 @@ impl<'sel, const FDS: usize> UdpSocket<'sel, FDS> {
         const ROOT_TASK_SIZE: usize,
         const TIMERS: usize,
     >(
-        ctx: &Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(

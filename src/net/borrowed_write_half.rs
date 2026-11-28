@@ -4,12 +4,12 @@ use super::{NetError, socket::Socket};
 
 /// Write half of a TCP/Unix stream.
 #[must_use]
-pub struct BorrowedWriteHalf<'s, 'sel, const FDS: usize> {
-    socket: &'s Socket<'sel, FDS>,
+pub struct BorrowedWriteHalf<'a, 's, const FDS: usize> {
+    socket: &'a Socket<'s, FDS>,
 }
 
-impl<'s, 'sel, const FDS: usize> BorrowedWriteHalf<'s, 'sel, FDS> {
-    pub(super) const fn new(socket: &'s Socket<'sel, FDS>) -> Self {
+impl<'a, 's, const FDS: usize> BorrowedWriteHalf<'a, 's, FDS> {
+    pub(super) const fn new(socket: &'a Socket<'s, FDS>) -> Self {
         Self { socket }
     }
 

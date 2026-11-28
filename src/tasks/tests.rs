@@ -61,9 +61,9 @@ fn finished_task_id_never_matches_a_reused_slot() {
 
 #[test]
 fn a_task_spawned_while_one_is_dropped_gets_another_slot() {
-    struct SpawnOnDrop<'sel> {
-        tasks: &'sel Tasks<2, 1024, 0>,
-        claimed: Claimed<'sel>,
+    struct SpawnOnDrop<'s> {
+        tasks: &'s Tasks<2, 1024, 0>,
+        claimed: Claimed<'s>,
         id: TaskId<1024>,
     }
 
