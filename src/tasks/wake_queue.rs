@@ -37,12 +37,6 @@ impl RootSlot {
     }
 }
 
-// SAFETY: `owner` is atomic, so concurrent `claim`s agree on a single owner thread. `idxs` and
-// `root_idx` never change after `new`. `queue` is made of `Cell`s that only the owner thread
-// touches: the crate calls `push`, `push_root`, `pop` and `is_empty` only through a `!Send`
-// `Context` of the claiming loop, and `wake` asserts the owner thread before it enqueues anything.
-unsafe impl<const N: usize> Sync for WakeQueue<N> {}
-
 impl<const N: usize> WakeQueue<N> {
     pub(super) const fn new() -> Self {
         const {
@@ -69,14 +63,18 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(super) fn claim(&self) -> Option<RootSlot> {
+    /// # Safety
+    ///
+    /// Every waker created by the queue must be dropped before the queue is moved or dropped.
+    pub(super) unsafe fn claim(&self) -> Option<RootSlot> {
         self.owner
             .compare_exchange(UNCLAIMED, ThreadId::current().to_raw(), Relaxed, Relaxed)
             .ok()
             .map(|_| RootSlot::new())
     }
 
-    pub(super) fn waker(&'static self, idx: u32) -> Waker {
+    pub(super) fn waker(&self, idx: u32) -> Waker {
+        self.assert_claimed();
         let idx = u32_to_usize(idx);
         if idx >= N {
             unreachable!("slot {idx} is out of bounds");
@@ -86,17 +84,32 @@ impl<const N: usize> WakeQueue<N> {
             .cast::<u32>()
             .wrapping_add(idx);
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to a
-        // task idx of a queue that is never freed, derived from a pointer to the whole queue.
+        // task idx of a claimed queue, derived from a pointer to the whole queue. Whoever claimed
+        // the queue guarantees that the waker is dropped before the queue moves or is dropped.
+        // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
+        // change after `new`) and the atomic `owner`, and panics on any other thread before it
+        // touches the `Cell`s of `queue`.
         unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
     }
 
-    pub(super) fn root_waker(&'static self) -> Waker {
+    pub(super) fn root_waker(&self) -> Waker {
+        self.assert_claimed();
         let ptr = core::ptr::from_ref(self)
             .wrapping_byte_add(offset_of!(Self, root_idx))
             .cast::<u32>();
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to the
-        // root idx of a queue that is never freed, derived from a pointer to the whole queue.
+        // root idx of a claimed queue, derived from a pointer to the whole queue. Whoever claimed
+        // the queue guarantees that the waker is dropped before the queue moves or is dropped.
+        // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
+        // change after `new`) and the atomic `owner`, and panics on any other thread before it
+        // touches the `Cell`s of `queue`.
         unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
+    }
+
+    fn assert_claimed(&self) {
+        if self.owner.load(Relaxed) == UNCLAIMED {
+            unreachable!("an unclaimed queue can't create wakers");
+        }
     }
 
     pub(super) fn push(&self, idx: u32) {
@@ -128,8 +141,8 @@ unsafe fn wake<const N: usize>(ptr: *const ()) {
     let ptr = ptr.cast::<u32>();
     // SAFETY: `ptr` comes from `WakeQueue::waker` or `WakeQueue::root_waker`: it points to
     // `idxs[idx]`, which holds `idx`, or to `root_idx`, which holds `N` and directly follows
-    // `idxs` (asserted in `new`), of a queue that is never freed, and carries the provenance of the
-    // whole queue, so stepping back by `idx` idxs and by the offset of `idxs` lands on that queue.
+    // `idxs` (asserted in `new`), of a claimed queue that is still alive (guaranteed by whoever
+    // claimed it), and carries the provenance of the whole queue, so stepping back by `idx` idxs and by the offset of `idxs` lands on that queue.
     let (idx, queue) = unsafe {
         let idx = *ptr;
         let queue = ptr
@@ -157,17 +170,11 @@ mod tests {
     use super::{WakeQueue, Woken};
     use crate::testing::assert_yields;
 
-    macro_rules! queue {
-        ($n:tt) => {{
-            static QUEUE: WakeQueue<$n> = WakeQueue::new();
-            assert!(QUEUE.claim().is_some());
-            &QUEUE
-        }};
-    }
-
     #[test]
     fn waking_pushes_the_slot() {
-        let q = queue!(2);
+        let q = &WakeQueue::<2>::new();
+        // SAFETY: the test's wakers are declared after `q`, so they are dropped before it.
+        assert!(unsafe { q.claim() }.is_some());
         let waker = q.waker(1);
         waker.wake_by_ref();
         assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
@@ -179,7 +186,9 @@ mod tests {
 
     #[test]
     fn duplicate_wakes_queue_the_slot_once() {
-        let q = queue!(2);
+        let q = &WakeQueue::<2>::new();
+        // SAFETY: the test's wakers are declared after `q`, so they are dropped before it.
+        assert!(unsafe { q.claim() }.is_some());
         let waker = q.waker(0);
         waker.wake_by_ref();
         waker.wake_by_ref();
@@ -189,7 +198,9 @@ mod tests {
 
     #[test]
     fn waking_after_the_queue_was_mutated() {
-        let q = queue!(2);
+        let q = &WakeQueue::<2>::new();
+        // SAFETY: the test's wakers are declared after `q`, so they are dropped before it.
+        assert!(unsafe { q.claim() }.is_some());
         let waker = q.waker(0);
         q.push(1);
         waker.wake_by_ref();
@@ -200,7 +211,9 @@ mod tests {
 
     #[test]
     fn dropping_does_not_wake() {
-        let q = queue!(2);
+        let q = &WakeQueue::<2>::new();
+        // SAFETY: the test's wakers are declared after `q`, so they are dropped before it.
+        assert!(unsafe { q.claim() }.is_some());
         let waker = q.waker(0);
         drop(waker.clone());
         drop(waker);
@@ -210,13 +223,18 @@ mod tests {
     #[test]
     fn claiming_twice_fails() {
         let queue = WakeQueue::<1>::new();
-        assert!(queue.claim().is_some());
-        assert!(queue.claim().is_none());
+        // SAFETY: the test creates no wakers.
+        unsafe {
+            assert!(queue.claim().is_some());
+            assert!(queue.claim().is_none());
+        }
     }
 
     #[test]
     fn waking_the_root_queues_it_in_order() {
-        let q = queue!(2);
+        let q = &WakeQueue::<2>::new();
+        // SAFETY: the test's wakers are declared after `q`, so they are dropped before it.
+        assert!(unsafe { q.claim() }.is_some());
         let root = q.root_waker();
         q.push(1);
         root.wake_by_ref();

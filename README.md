@@ -18,12 +18,12 @@ The whole concept of the library is to define an async closure, wrap it with the
 ### Where to look
 
 + [`EventLoop`] - the main type
-    + takes an async closure in [`EventLoop::new`]
+    + takes an async closure in [`EventLoop::new`], which is `unsafe`: the event loop must not be leaked, and every waker it hands out must be dropped before the storage
     + implements [`rustix::fd::AsFd`]
     + can be driven with [`EventLoop::drain_events_without_blocking`]
     + events dispatched by tasks can be popped between drains with [`EventLoop::events`]
 + [`LoopStorage`] - the storage
-    + must be static
+    + borrowed mutably by the [`EventLoop`], so it can live on the stack, in a `Box`, or in a `static` that hands out a `&'static mut` (a `Mutex` or a `static mut` accessed through `&raw mut`)
     + can be used by only one [`EventLoop`] ever, creating a second one with the same storage returns [`EventLoopError::StorageAlreadyUsed`], even after the first one is dropped
 + [`Selector`]
     + a `cfg(target_os)`-selected selector, epoll or kqueue
@@ -57,12 +57,15 @@ type Event = &'static str;
 type Storage = LoopStorage<Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    static STORAGE: Storage = Storage::new();
+    let mut storage = Storage::new();
     let mut selector = Selector::new()?;
-    let mut event_loop = EventLoop::new(&STORAGE, &mut selector, async |ctx| loop {
-        ctx.sleep(Duration::from_secs(1)).await.unwrap();
-        ctx.dispatch("hello").unwrap();
-    })?;
+    // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
+    let mut event_loop = unsafe {
+        EventLoop::new(&mut storage, &mut selector, async |ctx| loop {
+            ctx.sleep(Duration::from_secs(1)).await.unwrap();
+            ctx.dispatch("hello").unwrap();
+        })
+    }?;
     loop {
         poll(&mut [PollFd::new(&event_loop, PollFlags::IN)], None)?;
         event_loop.drain_events_without_blocking()?;

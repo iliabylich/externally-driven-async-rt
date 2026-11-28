@@ -40,12 +40,16 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    pub(crate) fn claim(&self) -> Option<RootSlot> {
-        self.queue.claim()
+    /// # Safety
+    ///
+    /// Every waker created by the tasks must be dropped before the tasks are moved or dropped.
+    pub(crate) unsafe fn claim(&self) -> Option<RootSlot> {
+        // SAFETY: guaranteed by the caller.
+        unsafe { self.queue.claim() }
     }
 
     pub(crate) async fn reserve<'sel>(
-        &'static self,
+        &'sel self,
         claimed: Claimed<'sel>,
     ) -> Result<TaskReservation<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError> {
         if let Some((id, entry)) = self.pool.alloc() {
@@ -70,10 +74,10 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     }
 
     pub(crate) fn spawn<'sel, Fut>(
-        &'static self,
+        &'sel self,
         claimed: Claimed<'sel>,
         future: Fut,
-    ) -> Result<JoinHandle<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
+    ) -> Result<JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
     where
         Fut: Future + 'sel,
     {
@@ -82,13 +86,13 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     }
 
     fn spawn_task<'sel, Fut>(
-        &'static self,
+        &'sel self,
         claimed: Claimed<'sel>,
         future: Fut,
     ) -> Result<
         (
             TaskId<TASK_SIZE>,
-            JoinHandle<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
+            JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
         ),
         NotEnoughResources,
     >
@@ -100,7 +104,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     }
 
     pub(crate) fn spawn_root<'sel, Fut>(
-        &'static self,
+        &'sel self,
         _: RootSlot,
         claimed: Claimed<'sel>,
         future: Fut,
@@ -112,12 +116,12 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     }
 
     fn spawn_reserved<'sel, Fut>(
-        &'static self,
+        &'sel self,
         claimed: Claimed<'sel>,
         id: TaskId<TASK_SIZE>,
-        entry: &'static PoolTask<TASK_SIZE>,
+        entry: &'sel PoolTask<TASK_SIZE>,
         future: Fut,
-    ) -> JoinHandle<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    ) -> JoinHandle<'sel, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
         Fut: Future + 'sel,
     {
@@ -146,7 +150,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    pub(crate) fn run_ready(&'static self) -> Ran {
+    pub(crate) fn run_ready(&self) -> Ran {
         let mut ran = Ran::Idle;
         loop {
             match self.queue.pop() {
@@ -162,13 +166,13 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         }
     }
 
-    fn run_root(&'static self) -> Poll<()> {
+    fn run_root(&self) -> Poll<()> {
         ready!(self.root.poll(&self.queue.root_waker()));
         self.root.clear();
         Poll::Ready(())
     }
 
-    fn run_task(&'static self, idx: u32) {
+    fn run_task(&self, idx: u32) {
         let (id, entry) = self.pool.get(idx);
         match entry.poll(&self.queue.waker(idx)) {
             Slot::Keep => {}
@@ -194,18 +198,19 @@ pub(crate) enum Ran {
 
 #[must_use]
 pub(crate) struct JoinHandle<
+    'sel,
     const TASKS: usize,
     const TASK_SIZE: usize,
     const ROOT_TASK_SIZE: usize,
     Fut: Future,
 > {
-    tasks: &'static Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    tasks: &'sel Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     id: TaskId<TASK_SIZE>,
     output: PhantomData<*const Fut>,
 }
 
 impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fut: Future> Future
-    for JoinHandle<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    for JoinHandle<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
 {
     type Output = Fut::Output;
 
@@ -222,19 +227,11 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fu
 }
 
 impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fut: Future> Drop
-    for JoinHandle<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    for JoinHandle<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
 {
     fn drop(&mut self) {
         self.tasks.drop_join(self.id);
     }
-}
-
-// SAFETY: `Tasks` never leaves the crate. In the event loop it lives in a `LoopStorage`, which is
-// only used from its loop's thread, and tests only use a static `Tasks` from the single test that
-// declares it. Its `WakeQueue` also asserts that every waker is woken on the owner thread.
-unsafe impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Sync
-    for Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>
-{
 }
 
 #[cfg(test)]

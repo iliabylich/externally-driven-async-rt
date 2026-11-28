@@ -30,14 +30,14 @@ const SEND_FLAGS: SendFlags = SendFlags::NOSIGNAL;
 #[must_use]
 pub(super) struct Socket<'sel, const FDS: usize> {
     fd: OwnedFd,
-    io: &'static IoWaiter,
-    io_waiters: &'static IoWaiters<FDS>,
+    io: &'sel IoWaiter,
+    io_waiters: &'sel IoWaiters<FDS>,
     selector: &'sel Selector,
 }
 
 impl<'sel, const FDS: usize> Socket<'sel, FDS> {
     pub(super) fn new(
-        io_waiters: &'static IoWaiters<FDS>,
+        io_waiters: &'sel IoWaiters<FDS>,
         selector: &'sel Selector,
         family: AddressFamily,
         ty: SocketType,
@@ -49,7 +49,7 @@ impl<'sel, const FDS: usize> Socket<'sel, FDS> {
     }
 
     fn register(
-        io_waiters: &'static IoWaiters<FDS>,
+        io_waiters: &'sel IoWaiters<FDS>,
         selector: &'sel Selector,
         fd: OwnedFd,
         ty: SocketType,
@@ -147,7 +147,7 @@ impl<'sel, const FDS: usize> Socket<'sel, FDS> {
     }
 
     pub(super) async fn connect_stream<A: SocketAddrArg>(
-        io_waiters: &'static IoWaiters<FDS>,
+        io_waiters: &'sel IoWaiters<FDS>,
         selector: &'sel Selector,
         addr: &A,
     ) -> Result<Self, NetError> {

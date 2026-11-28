@@ -200,7 +200,7 @@ fn read_commands(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    static STORAGE: Storage = Storage::new();
+    let mut storage = Storage::new();
     let addr: SocketAddr = match std::env::args().nth(1) {
         Some(arg) => arg.parse()?,
         None => "127.0.0.1:7878".parse()?,
@@ -210,7 +210,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut selector = Selector::new()?;
     let mut server = Server::default();
-    let mut event_loop = EventLoop::new(&STORAGE, &mut selector, root)?;
+    // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
+    let mut event_loop = unsafe { EventLoop::new(&mut storage, &mut selector, root) }?;
     for event in event_loop.events() {
         server.on_event(event);
     }

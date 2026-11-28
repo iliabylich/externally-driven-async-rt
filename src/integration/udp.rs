@@ -30,26 +30,29 @@ fn raw_peer() -> (OwnedFd, SocketAddr) {
 
 #[test]
 fn round_trip_with_a_raw_peer() {
-    static STORAGE: Storage<u32> = Storage::new();
+    let mut storage: Storage<u32> = Storage::new();
     let (peer, peer_addr) = raw_peer();
     let mut selector = Selector::new().unwrap();
-    let mut event_loop = EventLoop::new(&STORAGE, &mut selector, async move |ctx| {
-        let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
-        assert!(socket.local_addr().unwrap().port() != 0);
-        let mut buf = [0; 64];
+    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
+    let mut event_loop = unsafe {
+        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+            let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
+            assert!(socket.local_addr().unwrap().port() != 0);
+            let mut buf = [0; 64];
 
-        assert_eq!(socket.send_to(b"ping", peer_addr).await.unwrap(), 4);
-        let (len, from) = socket.recv_from(&mut buf).await.unwrap();
-        assert_eq!((&buf[..len], from), (&b"ping"[..], peer_addr));
+            assert_eq!(socket.send_to(b"ping", peer_addr).await.unwrap(), 4);
+            let (len, from) = socket.recv_from(&mut buf).await.unwrap();
+            assert_eq!((&buf[..len], from), (&b"ping"[..], peer_addr));
 
-        socket.connect(peer_addr).unwrap();
-        assert_eq!(socket.send(b"hello").await.unwrap(), 5);
-        let len = socket.recv(&mut buf).await.unwrap();
-        assert_eq!(&buf[..len], b"hello");
+            socket.connect(peer_addr).unwrap();
+            assert_eq!(socket.send(b"hello").await.unwrap(), 5);
+            let len = socket.recv(&mut buf).await.unwrap();
+            assert_eq!(&buf[..len], b"hello");
 
-        ctx.dispatch(1).unwrap();
-        pending::<()>().await;
-    })
+            ctx.dispatch(1).unwrap();
+            pending::<()>().await;
+        })
+    }
     .unwrap();
     let mut buf = [0; 64];
     for expected in [&b"ping"[..], b"hello"] {
@@ -67,25 +70,28 @@ fn round_trip_with_a_raw_peer() {
 
 #[test]
 fn connected_socket_reports_a_refused_peer() {
-    static STORAGE: Storage<NetError> = Storage::new();
+    let mut storage: Storage<NetError> = Storage::new();
     let closed = raw_peer().1;
     let mut selector = Selector::new().unwrap();
-    let mut event_loop = EventLoop::new(&STORAGE, &mut selector, async move |ctx| {
-        let mut buf = [0; 8];
-        let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
-        socket.connect(closed).unwrap();
-        socket.send(b"x").await.unwrap();
-        let err = socket.recv(&mut buf).await.err().unwrap();
-        ctx.dispatch(err).unwrap();
-        drop(socket);
+    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
+    let mut event_loop = unsafe {
+        EventLoop::new(&mut storage, &mut selector, async move |ctx| {
+            let mut buf = [0; 8];
+            let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
+            socket.connect(closed).unwrap();
+            socket.send(b"x").await.unwrap();
+            let err = socket.recv(&mut buf).await.err().unwrap();
+            ctx.dispatch(err).unwrap();
+            drop(socket);
 
-        let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
-        socket.connect(closed).unwrap();
-        socket.send(b"x").await.unwrap();
-        let err = socket.recv_from(&mut buf).await.err().unwrap();
-        ctx.dispatch(err).unwrap();
-        pending::<()>().await;
-    })
+            let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
+            socket.connect(closed).unwrap();
+            socket.send(b"x").await.unwrap();
+            let err = socket.recv_from(&mut buf).await.err().unwrap();
+            ctx.dispatch(err).unwrap();
+            pending::<()>().await;
+        })
+    }
     .unwrap();
     let refused = NetError::Os(Errno::CONNREFUSED);
     assert_eq!(event_loop.run_until_events(), [refused, refused]);
@@ -93,14 +99,17 @@ fn connected_socket_reports_a_refused_peer() {
 
 #[test]
 fn binding_more_sockets_than_fds_fails() {
-    static STORAGE: Storage<NetError> = Storage::new();
+    let mut storage: Storage<NetError> = Storage::new();
     let mut selector = Selector::new().unwrap();
-    let event_loop = EventLoop::new(&STORAGE, &mut selector, async |ctx| {
-        let _first = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
-        let err = UdpSocket::bind(&ctx, LOCALHOST).err().unwrap();
-        ctx.dispatch(err).unwrap();
-        pending::<()>().await;
-    })
+    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
+    let event_loop = unsafe {
+        EventLoop::new(&mut storage, &mut selector, async |ctx| {
+            let _first = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
+            let err = UdpSocket::bind(&ctx, LOCALHOST).err().unwrap();
+            ctx.dispatch(err).unwrap();
+            pending::<()>().await;
+        })
+    }
     .unwrap();
     assert_yields!(
         event_loop.events(),

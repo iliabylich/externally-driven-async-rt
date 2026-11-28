@@ -21,7 +21,7 @@ enum State<const SIZE: usize> {
 }
 
 type PollFn<const SIZE: usize> =
-    unsafe fn(&'static TypeErasedInlineFuture<SIZE>, &mut Context<'_>) -> Poll<()>;
+    unsafe fn(&TypeErasedInlineFuture<SIZE>, &mut Context<'_>) -> Poll<()>;
 
 impl<const SIZE: usize> TaskEntry<SIZE> {
     pub(super) const fn new() -> Self {
@@ -31,7 +31,7 @@ impl<const SIZE: usize> TaskEntry<SIZE> {
         }
     }
 
-    pub(super) fn write_future<'sel, Fut>(&'static self, claimed: Claimed<'sel>, future: Fut)
+    pub(super) fn write_future<'sel, Fut>(&self, claimed: Claimed<'sel>, future: Fut)
     where
         Fut: Future + 'sel,
     {
@@ -64,7 +64,7 @@ impl<const SIZE: usize> TaskEntry<SIZE> {
         )
     }
 
-    pub(super) fn poll(&'static self, waker: &Waker) -> Poll<()> {
+    pub(super) fn poll(&self, waker: &Waker) -> Poll<()> {
         let poll = match self.state.replace(State::Polling) {
             State::Idle { poll } => poll,
             State::Polling => {
@@ -99,7 +99,7 @@ impl<const SIZE: usize> TaskEntry<SIZE> {
 ///
 /// `future` must hold a `Fut` that nothing else uses during the call.
 unsafe fn poll_future<Fut: Future, const SIZE: usize>(
-    future: &'static TypeErasedInlineFuture<SIZE>,
+    future: &TypeErasedInlineFuture<SIZE>,
     cx: &mut Context<'_>,
 ) -> Poll<()> {
     // SAFETY: guaranteed by the caller, and the reference isn't used after this poll.
@@ -108,11 +108,6 @@ unsafe fn poll_future<Fut: Future, const SIZE: usize>(
     unsafe { future.replace_future_with_output::<Fut>(output) };
     Poll::Ready(())
 }
-
-// SAFETY: a `TaskEntry` never leaves the crate. In the event loop every entry lives in a
-// `LoopStorage`, which is only used from its loop's thread, and tests only use a static entry
-// from the single test that declares it.
-unsafe impl<const SIZE: usize> Sync for TaskEntry<SIZE> {}
 
 #[cfg(test)]
 mod tests {
@@ -132,11 +127,11 @@ mod tests {
         struct Align16;
 
         const SIZE: usize = size_of::<FixedFuture<[u8; 100]>>();
-        static BYTES: TaskEntry<SIZE> = TaskEntry::new();
-        static ALIGNED: TaskEntry<SIZE> = TaskEntry::new();
-        BYTES.write_future(claimed_forever(), FixedFuture::new([1u8; 100]));
-        ALIGNED.write_future(claimed_forever(), FixedFuture::new((Align16, [2u8; 80])));
-        for entry in [&BYTES, &ALIGNED] {
+        let bytes = TaskEntry::<SIZE>::new();
+        let aligned = TaskEntry::<SIZE>::new();
+        bytes.write_future(claimed_forever(), FixedFuture::new([1u8; 100]));
+        aligned.write_future(claimed_forever(), FixedFuture::new((Align16, [2u8; 80])));
+        for entry in [&bytes, &aligned] {
             assert_eq!(entry.poll(Waker::noop()), Poll::Ready(()));
             entry.clear();
         }
@@ -144,19 +139,19 @@ mod tests {
 
     #[test]
     fn dropping_drops_the_future_in_place() {
-        static ENTRY: TaskEntry<64> = TaskEntry::new();
         static DROPPED: AtomicBool = AtomicBool::new(false);
-        ENTRY.write_future(claimed_forever(), FlagOnDrop::new(&DROPPED));
-        ENTRY.clear();
+        let entry = TaskEntry::<64>::new();
+        entry.write_future(claimed_forever(), FlagOnDrop::new(&DROPPED));
+        entry.clear();
         assert!(DROPPED.load(Relaxed));
     }
 
     #[test]
     fn dropping_frees_the_entry_for_the_next_write() {
-        static ENTRY: TaskEntry<64> = TaskEntry::new();
-        ENTRY.write_future(claimed_forever(), async {});
-        ENTRY.clear();
-        ENTRY.write_future(claimed_forever(), async {});
-        ENTRY.clear();
+        let entry = TaskEntry::<64>::new();
+        entry.write_future(claimed_forever(), async {});
+        entry.clear();
+        entry.write_future(claimed_forever(), async {});
+        entry.clear();
     }
 }

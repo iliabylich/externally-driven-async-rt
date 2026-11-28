@@ -33,7 +33,7 @@ impl<const SIZE: usize> PoolTask<SIZE> {
         }
     }
 
-    pub(super) fn write_future<'sel, Fut>(&'static self, claimed: Claimed<'sel>, future: Fut)
+    pub(super) fn write_future<'sel, Fut>(&self, claimed: Claimed<'sel>, future: Fut)
     where
         Fut: Future + 'sel,
     {
@@ -45,7 +45,7 @@ impl<const SIZE: usize> PoolTask<SIZE> {
         self.entry.has_task()
     }
 
-    pub(super) fn poll(&'static self, waker: &Waker) -> Slot {
+    pub(super) fn poll(&self, waker: &Waker) -> Slot {
         if self.entry.poll(waker).is_pending() {
             return Slot::Keep;
         }

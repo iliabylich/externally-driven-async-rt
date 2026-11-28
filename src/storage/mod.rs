@@ -29,24 +29,6 @@ pub struct LoopStorage<
     pub(crate) events: RingBuffer<E, EVENTS>,
 }
 
-// SAFETY: a storage has no public methods, so other threads can only pass `&LoopStorage` around.
-// The crate touches it only through a `Context`, which only `LoopStorage::claim`
-// creates, and that succeeds once ever, on the thread that runs the claiming loop (claiming the
-// tasks claims their `WakeQueue`, which panics the second time); `EventLoop` and `Context` are
-// `!Send`, so everything but the wakers stays on that thread, and wakers only touch the
-// `WakeQueue`, which asserts that thread.
-unsafe impl<
-    E,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Sync for LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
-}
-
 impl<
     E,
     const EVENTS: usize,
@@ -57,7 +39,7 @@ impl<
     const FDS: usize,
 > LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
-    /// Constructor of an empty storage, **can be called in const-context**, so you can put it into a static variable.
+    /// Constructor of an empty storage.
     pub const fn new() -> Self {
         Self::with_clock(Instant::now)
     }
@@ -72,21 +54,26 @@ impl<
         }
     }
 
-    pub(crate) fn claim<'sel>(
-        &'static self,
+    /// # Safety
+    ///
+    /// Every waker created by the returned context's tasks must be dropped before the storage is
+    /// moved or dropped, and every task must be dropped before `'sel` ends and before the storage
+    /// is moved or dropped.
+    pub(crate) unsafe fn claim<'sel>(
+        &'sel self,
         selector: &'sel Selector,
     ) -> Option<(
         Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         RootSlot,
     )> {
-        let root = self.tasks.claim()?;
+        // SAFETY: guaranteed by the caller.
+        let root = unsafe { self.tasks.claim() }?;
         let ctx = Context {
             storage: self,
             selector,
             // SAFETY: claiming the queue above fails unless this is the storage's first claim, so
-            // these tasks belong to this loop alone. Only the `EventLoop<'sel>` that owns this claim
-            // polls and drops them, and it drops them all before `'sel` ends or, if leaked, never
-            // touches them again.
+            // these tasks belong to this claim alone, and the caller guarantees that they are all
+            // dropped before `'sel` ends and before the storage is moved or dropped.
             claimed: unsafe { Claimed::new() },
         };
         Some((ctx, root))

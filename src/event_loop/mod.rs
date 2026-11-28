@@ -59,8 +59,14 @@ impl<
     /// 1. `storage` has already been used by another event loop, `f` isn't called then
     /// 2. epoll/kqueue returned an error during initial poll
     /// 3. given future completed during initial poll.
-    pub fn new<F, Fut>(
-        storage: &'static LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    ///
+    /// # Safety
+    ///
+    /// 1. Every [`Waker`](core::task::Waker) handed to the loop's futures must be dropped before
+    ///    `storage` is moved or dropped.
+    /// 2. The returned event loop must be dropped, not leaked (e.g. with [`core::mem::forget`]).
+    pub unsafe fn new<F, Fut>(
+        storage: &'sel mut LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         selector: &'sel mut Selector,
         f: F,
     ) -> Result<Self, EventLoopError>
@@ -68,9 +74,14 @@ impl<
         F: FnOnce(Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
         Fut: Future<Output = ()> + 'sel,
     {
-        let (ctx, root) = storage
-            .claim(selector)
-            .ok_or(EventLoopError::StorageAlreadyUsed)?;
+        let storage: &'sel LoopStorage<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> =
+            storage;
+        // SAFETY: the caller guarantees that every waker is dropped before `storage` is moved or
+        // dropped. The caller also guarantees that the returned event loop is dropped, and its
+        // `drop` drops every task. The borrow checker makes that happen before `'sel` ends, and
+        // `storage` stays borrowed until then, so it isn't moved or dropped earlier.
+        let (ctx, root) =
+            unsafe { storage.claim(selector) }.ok_or(EventLoopError::StorageAlreadyUsed)?;
         let event_loop = Self {
             ctx,
             state: LoopState::Running,

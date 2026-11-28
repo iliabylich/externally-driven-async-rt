@@ -57,12 +57,13 @@ impl<const SIZE: usize> TypeErasedInlineFuture<SIZE> {
     ///
     /// The inline future must hold a `Fut`, and the returned reference must be the only one to it
     /// and must not be used after `replace_future_with_output` or `clear` is called.
-    pub(crate) unsafe fn future_mut<'f, Fut: Future>(&'static self) -> Pin<&'f mut Fut> {
+    pub(crate) unsafe fn future_mut<'f, Fut: Future>(&self) -> Pin<&'f mut Fut> {
         let State::Future { .. } = self.state.get() else {
             unreachable!("only a future can be polled");
         };
         // SAFETY: the caller guarantees that the bytes hold a `Fut` and that nothing else uses
-        // it. `self` is `'static`, so the bytes never move and pinning holds.
+        // it. The `Claimed` taken by `write_future` guarantees that the bytes aren't moved or
+        // reused before the future is dropped, so pinning holds.
         unsafe { Pin::new_unchecked(self.as_ptr::<Fut>().as_mut()) }
     }
 
