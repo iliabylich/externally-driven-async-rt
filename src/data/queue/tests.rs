@@ -7,12 +7,10 @@ fn pops_in_push_order() {
     for idx in [2, 0, 3] {
         queue.push(idx);
     }
-    assert!(!queue.is_empty());
     assert_yields!(
         core::iter::from_fn(|| queue.pop()),
         [Popped::Slot(2), Popped::Slot(0), Popped::Slot(3)]
     );
-    assert!(queue.is_empty());
 }
 
 #[test]
@@ -53,5 +51,4 @@ fn the_extra_slot_is_ordered_with_the_indexed_ones() {
         core::iter::from_fn(|| queue.pop()),
         [Popped::Slot(1), Popped::Extra, Popped::Slot(0)]
     );
-    assert!(queue.is_empty());
 }

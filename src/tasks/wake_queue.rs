@@ -114,10 +114,6 @@ impl<const N: usize> WakeQueue<N> {
             Some(Popped::Slot(idx)) => Some(Woken::Task(idx)),
         }
     }
-
-    pub(super) const fn is_empty(&self) -> bool {
-        self.queue.is_empty()
-    }
 }
 
 fn vtable<const N: usize>() -> &'static RawWakerVTable {
@@ -208,7 +204,7 @@ mod tests {
         let waker = q.waker(0);
         drop(waker.clone());
         drop(waker);
-        assert!(q.is_empty());
+        assert_eq!(q.pop(), None);
     }
 
     #[test]

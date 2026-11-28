@@ -81,3 +81,40 @@ fn dropping_a_poisoned_loop_drops_the_panicked_future() {
     drop(event_loop);
     assert!(dropped.get());
 }
+
+#[test]
+fn a_task_future_that_panics_in_drop_is_dropped_once() {
+    struct PanicsOnDrop<'a>(&'a Cell<u32>);
+
+    impl Future for PanicsOnDrop<'_> {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Ready(())
+        }
+    }
+
+    impl Drop for PanicsOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+            panic!("the task panics in drop");
+        }
+    }
+
+    static STORAGE: Storage = Storage::new();
+    let drops = Cell::new(0);
+    let mut selector = Selector::new().unwrap();
+    let mut event_loop = EventLoop::new(&STORAGE, &mut selector, async |ctx| {
+        ctx.notified().await;
+        let _join = ctx.spawn(|_| PanicsOnDrop(&drops)).unwrap();
+        core::future::pending::<()>().await;
+    })
+    .unwrap();
+    event_loop.notify().unwrap();
+    let drained = catch_unwind(AssertUnwindSafe(|| {
+        event_loop.drain_events_without_blocking()
+    }));
+    assert!(drained.is_err());
+    drop(event_loop);
+    assert_eq!(drops.get(), 1);
+}

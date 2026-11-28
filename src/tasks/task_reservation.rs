@@ -1,6 +1,6 @@
 use crate::{
     claimed::Claimed,
-    tasks::{TaskEntry, TaskId, Tasks},
+    tasks::{PoolTask, TaskId, Tasks},
 };
 
 /// A task reservation that can be used to spawn a task without waiting for a free slot.
@@ -14,7 +14,7 @@ pub struct TaskReservation<
     tasks: &'static Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     claimed: Claimed<'sel>,
     id: TaskId<TASK_SIZE>,
-    entry: &'static TaskEntry<TASK_SIZE>,
+    entry: &'static PoolTask<TASK_SIZE>,
 }
 
 impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
@@ -24,7 +24,7 @@ impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usi
         tasks: &'static Tasks<TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
         claimed: Claimed<'sel>,
         id: TaskId<TASK_SIZE>,
-        entry: &'static TaskEntry<TASK_SIZE>,
+        entry: &'static PoolTask<TASK_SIZE>,
     ) -> Self {
         Self {
             tasks,
@@ -36,17 +36,19 @@ impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usi
 
     /// Spawns a task using a reserved slot that is held by this [`TaskReservation`].
     ///
-    /// The future must fit `TASK_SIZE` bytes and be aligned to at most 16 bytes, otherwise the
-    /// program doesn't compile.
+    /// The future and its output share `TASK_SIZE` bytes: the bigger of the two plus a tag must
+    /// fit, and both must be aligned to at most 16 bytes, otherwise the program doesn't compile.
     ///
-    /// Returns a join handle, a future that resolves once the task is finished. Dropping it
-    /// detaches the task, which keeps running until it finishes.
+    /// Returns a join handle, a future that resolves to the output of the task once it's
+    /// finished. A finished task keeps its slot until the join handle returns its output.
+    /// Dropping the handle detaches the task, which keeps running until it finishes and then
+    /// drops its output.
     pub fn spawn<Fut>(
         self,
         future: Fut,
-    ) -> impl Future<Output = ()> + use<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    ) -> impl Future<Output = Fut::Output> + use<TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
-        Fut: Future<Output = ()> + 'sel,
+        Fut: Future + 'sel,
     {
         let Self {
             tasks,
@@ -54,9 +56,8 @@ impl<'sel, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usi
             id,
             entry,
         } = self;
-        tasks.spawn_reserved(claimed, id, entry, future);
         core::mem::forget(self);
-        tasks.join(id)
+        tasks.spawn_reserved(claimed, id, entry, future)
     }
 }
 
@@ -64,7 +65,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Dr
     for TaskReservation<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
 {
     fn drop(&mut self) {
-        self.tasks.release(self.id);
+        self.tasks.free(self.id, self.entry);
     }
 }
 
@@ -79,7 +80,7 @@ mod tests {
 
     use crate::{
         NotEnoughResources,
-        tasks::{TaskReservation, Tasks},
+        tasks::{TaskReservation, Tasks, Woken},
         testing::claimed_forever,
     };
 
@@ -102,7 +103,9 @@ mod tests {
     fn dropping_frees_the_slot_and_wakes_the_waiter() {
         static TASKS: Tasks<2, 64, 0> = Tasks::new();
         assert!(TASKS.queue.claim().is_some());
-        let waiter = TASKS.spawn_task(claimed_forever(), pending()).unwrap();
+        let (waiter, _) = TASKS
+            .spawn_task(claimed_forever(), pending::<()>())
+            .unwrap();
         let _ = TASKS.run_ready();
         let (id, entry) = TASKS.pool.alloc().unwrap();
         let reservation = TaskReservation::new(&TASKS, claimed_forever(), id, entry);
@@ -111,7 +114,7 @@ mod tests {
         let mut cx = Context::from_waker(&waker);
         assert!(reserve.as_mut().poll(&mut cx).is_pending());
         drop(reservation);
-        assert!(!TASKS.queue.is_empty());
+        assert_eq!(TASKS.queue.pop(), Some(Woken::Task(waiter.idx)));
         assert!(reserve.as_mut().poll(&mut cx).is_ready());
     }
 
@@ -120,9 +123,9 @@ mod tests {
         static TASKS: Tasks<1, 64, 0> = Tasks::new();
         let (id, entry) = TASKS.pool.alloc().unwrap();
         let _reservation = TaskReservation::new(&TASKS, claimed_forever(), id, entry);
-        assert_eq!(
+        assert!(matches!(
             TASKS.spawn_task(claimed_forever(), async {}),
             Err(NotEnoughResources::Tasks)
-        );
+        ));
     }
 }

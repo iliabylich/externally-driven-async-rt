@@ -87,10 +87,6 @@ impl<const N: usize> Queue<N> {
         }
         Some(Popped::Slot(idx))
     }
-
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.head.get().is_none()
-    }
 }
 
 #[cfg(test)]

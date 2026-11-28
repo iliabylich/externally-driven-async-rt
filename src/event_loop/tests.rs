@@ -271,7 +271,7 @@ fn spawning_into_a_full_pool_drops_the_future_unpolled() {
     let polled = &Cell::new(false);
     let mut selector = Selector::new().unwrap();
     let event_loop = EventLoop::new(&STORAGE, &mut selector, async |ctx| {
-        let _running = ctx.spawn(async |_| pending().await).unwrap();
+        let _running = ctx.spawn(async |_| pending::<()>().await).unwrap();
         let spawned = ctx.spawn(|_| {
             let flag = FlagOnDrop::new(&DROPPED);
             async move {

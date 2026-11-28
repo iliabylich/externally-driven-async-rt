@@ -57,11 +57,13 @@ impl<
 
     /// Spawns a task with a given async closure.
     ///
-    /// The future must fit `TASK_SIZE` bytes and be aligned to at most 16 bytes, otherwise the
-    /// program doesn't compile.
+    /// Both the future and its output must fit into `TASK_SIZE`,
+    /// and both must be aligned to at most 16 bytes, otherwise the program doesn't compile.
     ///
-    /// Returns a join handle, a future that resolves once the task is finished. Dropping it
-    /// detaches the task, which keeps running until it finishes.
+    /// Returns a join handle, a future that resolves to the output of the task once it's
+    /// finished. A finished task keeps its slot until the join handle returns its output.
+    /// Dropping the handle detaches the task, which keeps running until it finishes and then
+    /// drops its output.
     ///
     /// # Errors
     ///
@@ -72,12 +74,13 @@ impl<
         &self,
         f: F,
     ) -> Result<
-        impl Future<Output = ()> + use<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, F, Fut>,
+        impl Future<Output = Fut::Output>
+        + use<E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, F, Fut>,
         NotEnoughResources,
     >
     where
         F: FnOnce(Self) -> Fut,
-        Fut: Future<Output = ()> + 'sel,
+        Fut: Future + 'sel,
     {
         self.storage.tasks.spawn(self.claimed, f(*self))
     }
@@ -217,11 +220,12 @@ mod tests {
     use super::MaybeTimedOut;
     use crate::{
         LoopStorage, Selector,
+        tasks::Ran,
         testing::{FlagOnDrop, assert_yields, fake_instant, wake_expired_timers},
         time::Instant,
     };
 
-    type Storage = LoopStorage<u32, 3, 3, 128, 512, 3, 1>;
+    type Storage = LoopStorage<u32, 3, 3, 256, 512, 3, 1>;
 
     #[test]
     fn future_finishing_first_wins() {
@@ -240,10 +244,10 @@ mod tests {
             ctx.dispatch(event).unwrap();
             pending::<()>().await;
         });
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Pending);
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::Progress);
         assert!(ctx.storage.timers.next_deadline().is_some());
         ctx.storage.notification.fire();
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Pending);
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::Progress);
         assert_yields!(ctx.storage.events.iter_removing(), [1]);
         assert_eq!(ctx.storage.timers.next_deadline(), None);
         ctx.storage.tasks.drop_all();
@@ -275,11 +279,11 @@ mod tests {
             ctx.dispatch(event).unwrap();
             pending::<()>().await;
         });
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Pending);
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::Progress);
         assert!(!DROPPED.load(Relaxed));
         NOW.store(10, Relaxed);
         wake_expired_timers(&ctx.storage.timers);
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Pending);
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::Progress);
         assert_yields!(ctx.storage.events.iter_removing(), [0]);
         assert!(DROPPED.load(Relaxed));
         assert_eq!(ctx.storage.timers.next_deadline(), None);
@@ -347,10 +351,10 @@ mod tests {
                 handle.await;
             }
         });
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Pending);
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::Progress);
         NOW.store(300, Relaxed);
         wake_expired_timers(&ctx.storage.timers);
-        assert_eq!(ctx.storage.tasks.run_ready(), Poll::Ready(()));
+        assert_eq!(ctx.storage.tasks.run_ready(), Ran::RootFinished);
         assert_yields!(ctx.storage.events.iter_removing(), [100, 200, 300]);
         ctx.storage.tasks.drop_all();
         ctx.storage.events.clear();

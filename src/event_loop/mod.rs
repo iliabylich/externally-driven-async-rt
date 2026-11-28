@@ -10,6 +10,7 @@ use crate::{
     context::Context,
     selector::{EVENTS_PER_CALL, Selector, SelectorEvent},
     storage::LoopStorage,
+    tasks::Ran,
 };
 
 /// The main type, an event loop.
@@ -25,7 +26,13 @@ pub struct EventLoop<
     const FDS: usize,
 > {
     pub(crate) ctx: Context<'sel, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-    poisoned: bool,
+    state: LoopState,
+}
+
+enum LoopState {
+    Running,
+    Finished,
+    Poisoned,
 }
 
 impl<
@@ -66,12 +73,11 @@ impl<
             .ok_or(EventLoopError::StorageAlreadyUsed)?;
         let event_loop = Self {
             ctx,
-            poisoned: false,
+            state: LoopState::Running,
         };
         ctx.storage.tasks.spawn_root(root, ctx.claimed, f(ctx));
-        match ctx.storage.tasks.run_ready() {
-            Poll::Pending => {}
-            Poll::Ready(()) => return Err(EventLoopError::RootFinished),
+        if ctx.storage.tasks.run_ready() == Ran::RootFinished {
+            return Err(EventLoopError::RootFinished);
         }
         event_loop.flush()?;
         Ok(event_loop)
@@ -122,34 +128,35 @@ impl<
     }
 
     fn drain(&mut self, timeout: Option<Duration>) -> Result<(), EventLoopError> {
-        if self.poisoned {
-            return Err(EventLoopError::Poisoned);
+        match self.state {
+            LoopState::Running => {}
+            LoopState::Finished => return Err(EventLoopError::RootFinished),
+            LoopState::Poisoned => return Err(EventLoopError::Poisoned),
         }
-        self.poisoned = true;
-        let result = self.run_until_idle(timeout);
-        self.poisoned = false;
-        result
+        self.state = LoopState::Poisoned;
+        let polled = self.run_until_idle(timeout);
+        self.state = LoopState::Running;
+        if polled?.is_pending() {
+            return Ok(());
+        }
+        self.state = LoopState::Finished;
+        self.ctx.storage.tasks.drop_all();
+        self.flush()?;
+        Err(EventLoopError::RootFinished)
     }
 
-    fn run_until_idle(&self, mut timeout: Option<Duration>) -> Result<(), EventLoopError> {
-        let storage = self.ctx.storage;
-        if !storage.tasks.has_root() {
-            return Err(EventLoopError::RootFinished);
-        }
+    fn run_until_idle(&self, mut timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {
         loop {
             self.process_selector_events(timeout)?;
             timeout = Some(Duration::ZERO);
-            if !storage.tasks.has_woken() {
-                break;
-            }
-            if storage.tasks.run_ready().is_ready() {
-                storage.tasks.drop_all();
-                self.flush()?;
-                return Err(EventLoopError::RootFinished);
+            match self.ctx.storage.tasks.run_ready() {
+                Ran::Idle => break,
+                Ran::Progress => {}
+                Ran::RootFinished => return Ok(Poll::Ready(())),
             }
         }
         self.flush()?;
-        Ok(())
+        Ok(Poll::Pending)
     }
 
     fn process_selector_events(&self, mut timeout: Option<Duration>) -> rustix::io::Result<()> {
