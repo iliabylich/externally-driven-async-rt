@@ -9,7 +9,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Ta
 {
     fn claimed() -> Self {
         let this = Self::new();
-        assert!(this.claim());
+        this.claim();
         this
     }
 }

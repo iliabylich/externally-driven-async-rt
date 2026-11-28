@@ -40,9 +40,8 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         }
     }
 
-    #[must_use]
-    pub(crate) fn claim(&self) -> bool {
-        self.queue.claim()
+    pub(crate) fn claim(&self) {
+        self.queue.claim();
     }
 
     pub(crate) async fn reserve(

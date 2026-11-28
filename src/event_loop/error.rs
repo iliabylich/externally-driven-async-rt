@@ -7,11 +7,6 @@ pub enum EventLoopError {
     /// [`EventLoop::drain_events_without_blocking`](crate::EventLoop::drain_events_without_blocking).
     /// Every later drain returns it too.
     RootFinished,
-    /// [`EventLoop::new`](crate::EventLoop::new) is called with a
-    /// [`LoopStorage`](crate::LoopStorage) that has already been used by another
-    /// [`EventLoop`](crate::EventLoop). A storage backs at most one event loop for the whole
-    /// program, even after that loop has finished.
-    StorageAlreadyUsed,
     /// [`EventLoop::drain_events_without_blocking`](crate::EventLoop::drain_events_without_blocking)
     /// panicked before, the [`EventLoop`](crate::EventLoop) may be in an inconsistent state, so it
     /// refuses to run. Its tasks are dropped once it's dropped.
@@ -23,9 +18,6 @@ impl core::fmt::Display for EventLoopError {
         match self {
             Self::Io(errno) => write!(f, "event loop IO error: {errno}"),
             Self::RootFinished => f.write_str("the root future has finished"),
-            Self::StorageAlreadyUsed => {
-                f.write_str("the storage has already been used by another event loop")
-            }
             Self::Poisoned => f.write_str("the event loop panicked before and is poisoned"),
         }
     }
@@ -63,10 +55,6 @@ mod tests {
             (
                 EventLoopError::Io(rustix::io::Errno::BADF),
                 "event loop IO error: ",
-            ),
-            (
-                EventLoopError::StorageAlreadyUsed,
-                "the storage has already been used by another event loop",
             ),
             (
                 EventLoopError::Poisoned,

@@ -56,9 +56,8 @@ impl<
     ///
     /// Returns an error if:
     ///
-    /// 1. `storage` has already been used by another event loop, `f` isn't called then
-    /// 2. creating the epoll/kqueue instance failed, or it returned an error during initial poll
-    /// 3. given future completed during initial poll.
+    /// 1. creating the epoll/kqueue instance failed, or it returned an error during initial poll
+    /// 2. given future completed during initial poll.
     ///
     /// # Safety
     ///
@@ -74,9 +73,7 @@ impl<
         Fut: Future<Output = ()> + 's,
     {
         let selector = Selector::new()?;
-        let ctx = storage
-            .claim(selector)
-            .ok_or(EventLoopError::StorageAlreadyUsed)?;
+        let ctx = storage.claim(selector);
         let event_loop = Self {
             ctx,
             state: LoopState::Running,

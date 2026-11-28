@@ -60,19 +60,14 @@ impl<
     pub(crate) fn claim(
         &'s mut self,
         selector: Selector,
-    ) -> Option<Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>> {
-        if self.selector.is_some() {
-            return None;
-        }
+    ) -> Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
         self.selector = Some(selector);
         let storage: &'s Self = self;
         let Some(selector) = &storage.selector else {
             unreachable!("the selector has just been stored");
         };
-        if !storage.tasks.claim() {
-            unreachable!("the tasks are claimed only together with the selector");
-        }
-        Some(Context { storage, selector })
+        storage.tasks.claim();
+        Context { storage, selector }
     }
 }
 
