@@ -48,23 +48,23 @@ impl IoWaiter {
         self.ready.set(self.ready.get().without(direction));
     }
 
-    pub(crate) const fn ready(&self, direction: Direction) -> Ready<'_> {
+    pub(crate) const fn ready<'w>(&'w self, token: &'w mut WaitToken) -> Ready<'w> {
         Ready {
             io: Some(self),
-            direction,
+            token,
         }
     }
 
     pub(crate) async fn retry<T>(
         &self,
-        direction: Direction,
+        token: &mut WaitToken,
         mut op: impl FnMut() -> rustix::io::Result<T>,
     ) -> rustix::io::Result<T> {
         loop {
-            self.ready(direction).await;
+            self.ready(token).await;
             match op() {
                 Err(Errno::INTR) => {}
-                Err(Errno::AGAIN) => self.clear(direction),
+                Err(Errno::AGAIN) => self.clear(token.0),
                 result => return result,
             }
         }
@@ -78,26 +78,37 @@ impl IoWaiter {
     }
 }
 
+#[must_use]
+pub(crate) struct WaitToken(Direction);
+
+impl WaitToken {
+    pub(crate) const fn new(direction: Direction) -> Self {
+        Self(direction)
+    }
+}
+
 #[must_use = "futures do nothing unless polled"]
 pub(crate) struct Ready<'w> {
     io: Option<&'w IoWaiter>,
-    direction: Direction,
+    token: &'w mut WaitToken,
 }
 
 impl Future for Ready<'_> {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let Some(io) = self.io else {
+        let this = self.get_mut();
+        let Some(io) = this.io else {
             unreachable!("a finished ready future can't be polled again");
         };
-        let waker = io.waker(self.direction);
-        if !io.ready.get().contains(self.direction) {
+        let direction = this.token.0;
+        let waker = io.waker(direction);
+        if !io.ready.get().contains(direction) {
             waker.store(cx.waker());
             return Poll::Pending;
         }
         waker.drop();
-        self.get_mut().io = None;
+        this.io = None;
         Poll::Ready(())
     }
 }
@@ -105,7 +116,7 @@ impl Future for Ready<'_> {
 impl Drop for Ready<'_> {
     fn drop(&mut self) {
         if let Some(io) = self.io {
-            io.waker(self.direction).drop();
+            io.waker(self.token.0).drop();
         }
     }
 }
@@ -121,7 +132,7 @@ mod tests {
 
     use rustix::io::Errno;
 
-    use super::IoWaiter;
+    use super::{IoWaiter, WaitToken};
     use crate::{
         selector::{Direction, Directions},
         testing::flag_waker,
@@ -138,7 +149,8 @@ mod tests {
         let io = registered();
         let mut cx = Context::from_waker(Waker::noop());
         for direction in [Direction::Read, Direction::Write] {
-            assert_eq!(pin!(io.ready(direction)).poll(&mut cx), Poll::Ready(()));
+            let mut token = WaitToken::new(direction);
+            assert_eq!(pin!(io.ready(&mut token)).poll(&mut cx), Poll::Ready(()));
         }
     }
 
@@ -149,7 +161,8 @@ mod tests {
         let waker = flag_waker(&woken);
         let mut cx = Context::from_waker(&waker);
         io.clear(Direction::Read);
-        let mut ready = pin!(io.ready(Direction::Read));
+        let mut token = WaitToken::new(Direction::Read);
+        let mut ready = pin!(io.ready(&mut token));
         assert_eq!(ready.as_mut().poll(&mut cx), Poll::Pending);
 
         io.wake(Directions::Write);
@@ -166,7 +179,8 @@ mod tests {
         let io = registered();
         let attempts = Cell::new(0);
         let mut cx = Context::from_waker(Waker::noop());
-        let mut retry = pin!(io.retry(Direction::Read, || {
+        let mut token = WaitToken::new(Direction::Read);
+        let mut retry = pin!(io.retry(&mut token, || {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
                 return Err(Errno::AGAIN);
@@ -187,7 +201,8 @@ mod tests {
         let io = registered();
         let attempts = Cell::new(0);
         let mut cx = Context::from_waker(Waker::noop());
-        let mut retry = pin!(io.retry(Direction::Write, || {
+        let mut token = WaitToken::new(Direction::Write);
+        let mut retry = pin!(io.retry(&mut token, || {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
                 return Err(Errno::INTR);
@@ -205,7 +220,8 @@ mod tests {
         let waker = flag_waker(&woken);
         io.clear(Direction::Read);
         {
-            let mut ready = pin!(io.ready(Direction::Read));
+            let mut token = WaitToken::new(Direction::Read);
+            let mut ready = pin!(io.ready(&mut token));
             assert_eq!(
                 ready.as_mut().poll(&mut Context::from_waker(&waker)),
                 Poll::Pending

@@ -5,7 +5,7 @@ use rustix::{
     net::{SocketType, addr::SocketAddrArg},
 };
 
-use crate::context::Context;
+use crate::{context::Context, io::WaitToken, selector::Direction};
 
 use super::{NetError, TcpStream, socket::Socket};
 
@@ -13,6 +13,7 @@ use super::{NetError, TcpStream, socket::Socket};
 #[must_use]
 pub struct TcpListener<'s, const FDS: usize> {
     socket: Socket<'s, FDS>,
+    read: WaitToken,
 }
 
 impl<'s, const FDS: usize> TcpListener<'s, FDS> {
@@ -41,7 +42,10 @@ impl<'s, const FDS: usize> TcpListener<'s, FDS> {
         socket.set_reuseaddr()?;
         socket.bind(&addr)?;
         socket.listen()?;
-        Ok(Self { socket })
+        Ok(Self {
+            socket,
+            read: WaitToken::new(Direction::Read),
+        })
     }
 
     /// Accepts incoming connection.
@@ -54,7 +58,7 @@ impl<'s, const FDS: usize> TcpListener<'s, FDS> {
     ///
     /// This method is cancel safe.
     pub async fn accept(&mut self) -> Result<(TcpStream<'s, FDS>, SocketAddr), NetError> {
-        let (socket, addr) = self.socket.accept().await?;
+        let (socket, addr) = self.socket.accept(&mut self.read).await?;
         Ok((
             TcpStream::new(socket),
             addr.ok_or(Errno::AFNOSUPPORT)?.try_into()?,

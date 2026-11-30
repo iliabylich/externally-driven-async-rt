@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use crate::{
-    io::{IoWaiter, IoWaiters},
+    io::{IoWaiter, IoWaiters, WaitToken},
     selector::{Direction, Selector},
     strace::{syscall, syscall_end, syscall_start},
 };
@@ -163,7 +163,7 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
             Err(errno) => return Err(errno.into()),
         }
         socket.io.clear(Direction::Write);
-        socket.io.ready(Direction::Write).await;
+        socket.io.ready(&mut WaitToken::new(Direction::Write)).await;
         syscall_start!("getsockopt", socket.fd, "SOL_SOCKET", "SO_ERROR");
         let result = socket_error(&socket.fd);
         syscall_end!(result; result.ok());
@@ -171,9 +171,12 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
         Ok(socket)
     }
 
-    pub(super) async fn accept(&self) -> Result<(Self, Option<SocketAddrAny>), NetError> {
+    pub(super) async fn accept(
+        &self,
+        token: &mut WaitToken,
+    ) -> Result<(Self, Option<SocketAddrAny>), NetError> {
         let (fd, addr) = self
-            .retry(Direction::Read, |fd| {
+            .retry(token, |fd| {
                 syscall_start!("accept", fd);
                 let result = rustix::net::acceptfrom(fd);
                 syscall_end!(result; result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()));
@@ -186,9 +189,10 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
 
     pub(super) fn send<'a>(
         &'a self,
+        token: &'a mut WaitToken,
         buf: &'a [u8],
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(Direction::Write, move |fd| {
+        self.retry(token, move |fd| {
             syscall_start!("send", fd, buf, buf.len(), SEND_FLAGS);
             let result = rustix::net::send(fd, buf, SEND_FLAGS);
             syscall_end!(result);
@@ -198,9 +202,10 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
 
     pub(super) fn recv<'a>(
         &'a self,
+        token: &'a mut WaitToken,
         buf: &'a mut [u8],
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(Direction::Read, move |fd| {
+        self.retry(token, move |fd| {
             syscall_start!("recv", fd);
             let result = rustix::net::recv(fd, &mut *buf, RecvFlags::empty());
             syscall_end!(
@@ -215,10 +220,11 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
 
     pub(super) fn send_to<'a, A: SocketAddrArg>(
         &'a self,
+        token: &'a mut WaitToken,
         buf: &'a [u8],
         addr: &'a A,
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(Direction::Write, move |fd| {
+        self.retry(token, move |fd| {
             syscall_start!(
                 "sendto",
                 fd,
@@ -235,10 +241,11 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
 
     pub(super) async fn recv_from(
         &self,
+        token: &mut WaitToken,
         buf: &mut [u8],
     ) -> Result<(usize, Option<SocketAddrAny>), NetError> {
         let (len, _, addr) = self
-            .retry(Direction::Read, |fd| {
+            .retry(token, |fd| {
                 syscall_start!("recvfrom", fd);
                 let result = rustix::net::recvfrom(fd, &mut *buf, RecvFlags::empty());
                 syscall_end!(
@@ -303,8 +310,8 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
         Ok(())
     }
 
-    pub(super) async fn ready(&self, direction: Direction) {
-        self.io.ready(direction).await;
+    pub(super) async fn ready(&self, token: &mut WaitToken) {
+        self.io.ready(token).await;
     }
 
     pub(super) fn try_recv(&self, buf: &mut [u8]) -> rustix::io::Result<usize> {
@@ -347,10 +354,10 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
 
     async fn retry<T, F: FnMut(&OwnedFd) -> rustix::io::Result<T>>(
         &self,
-        direction: Direction,
+        token: &mut WaitToken,
         mut op: F,
     ) -> Result<T, NetError> {
-        Ok(self.io.retry(direction, || op(&self.fd)).await?)
+        Ok(self.io.retry(token, || op(&self.fd)).await?)
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::{io::AsyncRead, selector::Direction};
+use crate::io::{AsyncRead, WaitToken};
 
 use super::{NetError, socket::Socket};
 
@@ -6,11 +6,12 @@ use super::{NetError, socket::Socket};
 #[must_use]
 pub struct BorrowedReadHalf<'a, 's, const FDS: usize> {
     socket: &'a Socket<'s, FDS>,
+    token: &'a mut WaitToken,
 }
 
 impl<'a, 's, const FDS: usize> BorrowedReadHalf<'a, 's, FDS> {
-    pub(super) const fn new(socket: &'a Socket<'s, FDS>) -> Self {
-        Self { socket }
+    pub(super) const fn new(socket: &'a Socket<'s, FDS>, token: &'a mut WaitToken) -> Self {
+        Self { socket, token }
     }
 
     /// Waits until the stream is readable.
@@ -22,7 +23,7 @@ impl<'a, 's, const FDS: usize> BorrowedReadHalf<'a, 's, FDS> {
     ///
     /// This method is cancel safe.
     pub async fn readable(&mut self) {
-        self.socket.ready(Direction::Read).await;
+        self.socket.ready(self.token).await;
     }
 
     /// Reads into a given buffer without waiting, returns the number of read bytes.
@@ -42,6 +43,6 @@ impl<const FDS: usize> AsyncRead for BorrowedReadHalf<'_, '_, FDS> {
     type Error = NetError;
 
     fn read<'a>(&'a mut self, buf: &'a mut [u8]) -> impl Future<Output = Result<usize, NetError>> {
-        self.socket.recv(buf)
+        self.socket.recv(self.token, buf)
     }
 }

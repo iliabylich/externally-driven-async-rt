@@ -2,7 +2,8 @@ use rustix::net::{Shutdown, SocketAddrUnix};
 
 use crate::{
     context::Context,
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, WaitToken},
+    selector::Direction,
 };
 
 use super::{BorrowedReadHalf, BorrowedWriteHalf, NetError, socket::Socket};
@@ -11,11 +12,17 @@ use super::{BorrowedReadHalf, BorrowedWriteHalf, NetError, socket::Socket};
 #[must_use]
 pub struct UnixStream<'s, const FDS: usize> {
     socket: Socket<'s, FDS>,
+    read: WaitToken,
+    write: WaitToken,
 }
 
 impl<'s, const FDS: usize> UnixStream<'s, FDS> {
     pub(super) const fn new(socket: Socket<'s, FDS>) -> Self {
-        Self { socket }
+        Self {
+            socket,
+            read: WaitToken::new(Direction::Read),
+            write: WaitToken::new(Direction::Write),
+        }
     }
 
     /// Connects to a given address.
@@ -39,7 +46,7 @@ impl<'s, const FDS: usize> UnixStream<'s, FDS> {
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::connect_stream(&ctx.storage.io_waiters, ctx.selector, addr).await?;
-        Ok(Self { socket })
+        Ok(Self::new(socket))
     }
 
     /// Shuts down the connection (which also impacts potentially existing read/write halves).
@@ -81,8 +88,8 @@ impl<'s, const FDS: usize> UnixStream<'s, FDS> {
         BorrowedWriteHalf<'_, 's, FDS>,
     ) {
         (
-            BorrowedReadHalf::new(&self.socket),
-            BorrowedWriteHalf::new(&self.socket),
+            BorrowedReadHalf::new(&self.socket, &mut self.read),
+            BorrowedWriteHalf::new(&self.socket, &mut self.write),
         )
     }
 }
@@ -91,7 +98,7 @@ impl<const FDS: usize> AsyncRead for UnixStream<'_, FDS> {
     type Error = NetError;
 
     fn read<'a>(&'a mut self, buf: &'a mut [u8]) -> impl Future<Output = Result<usize, NetError>> {
-        self.socket.recv(buf)
+        self.socket.recv(&mut self.read, buf)
     }
 }
 
@@ -99,7 +106,7 @@ impl<const FDS: usize> AsyncWrite for UnixStream<'_, FDS> {
     type Error = NetError;
 
     fn write<'a>(&'a mut self, buf: &'a [u8]) -> impl Future<Output = Result<usize, NetError>> {
-        self.socket.send(buf)
+        self.socket.send(&mut self.write, buf)
     }
 
     fn flush(&mut self) -> impl Future<Output = Result<(), NetError>> {

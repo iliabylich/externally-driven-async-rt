@@ -1,6 +1,6 @@
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 
-use crate::context::Context;
+use crate::{context::Context, io::WaitToken, selector::Direction};
 
 use super::{NetError, UnixStream, socket::Socket};
 
@@ -8,6 +8,7 @@ use super::{NetError, UnixStream, socket::Socket};
 #[must_use]
 pub struct UnixListener<'s, const FDS: usize> {
     socket: Socket<'s, FDS>,
+    read: WaitToken,
 }
 
 impl<'s, const FDS: usize> UnixListener<'s, FDS> {
@@ -35,7 +36,10 @@ impl<'s, const FDS: usize> UnixListener<'s, FDS> {
         )?;
         socket.bind(addr)?;
         socket.listen()?;
-        Ok(Self { socket })
+        Ok(Self {
+            socket,
+            read: WaitToken::new(Direction::Read),
+        })
     }
 
     /// Accepts incoming connection.
@@ -48,7 +52,7 @@ impl<'s, const FDS: usize> UnixListener<'s, FDS> {
     ///
     /// This method is cancel safe.
     pub async fn accept(&mut self) -> Result<(UnixStream<'s, FDS>, SocketAddrUnix), NetError> {
-        let (socket, addr) = self.socket.accept().await?;
+        let (socket, addr) = self.socket.accept(&mut self.read).await?;
         let addr = match addr {
             Some(addr) => addr.try_into()?,
             None => SocketAddrUnix::new("")?,

@@ -1,4 +1,4 @@
-use crate::{io::AsyncWrite, selector::Direction};
+use crate::io::{AsyncWrite, WaitToken};
 
 use super::{NetError, socket::Socket};
 
@@ -6,11 +6,12 @@ use super::{NetError, socket::Socket};
 #[must_use]
 pub struct BorrowedWriteHalf<'a, 's, const FDS: usize> {
     socket: &'a Socket<'s, FDS>,
+    token: &'a mut WaitToken,
 }
 
 impl<'a, 's, const FDS: usize> BorrowedWriteHalf<'a, 's, FDS> {
-    pub(super) const fn new(socket: &'a Socket<'s, FDS>) -> Self {
-        Self { socket }
+    pub(super) const fn new(socket: &'a Socket<'s, FDS>, token: &'a mut WaitToken) -> Self {
+        Self { socket, token }
     }
 
     /// Waits until the stream is writable.
@@ -22,7 +23,7 @@ impl<'a, 's, const FDS: usize> BorrowedWriteHalf<'a, 's, FDS> {
     ///
     /// This method is cancel safe.
     pub async fn writable(&mut self) {
-        self.socket.ready(Direction::Write).await;
+        self.socket.ready(self.token).await;
     }
 
     /// Writes from a given buffer without waiting, returns the number of written bytes.
@@ -40,7 +41,7 @@ impl<const FDS: usize> AsyncWrite for BorrowedWriteHalf<'_, '_, FDS> {
     type Error = NetError;
 
     fn write<'a>(&'a mut self, buf: &'a [u8]) -> impl Future<Output = Result<usize, NetError>> {
-        self.socket.send(buf)
+        self.socket.send(self.token, buf)
     }
 
     fn flush(&mut self) -> impl Future<Output = Result<(), NetError>> {

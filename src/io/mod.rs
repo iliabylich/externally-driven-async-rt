@@ -15,4 +15,7 @@ pub use self::{
     frame_reader::{FrameReader, FrameReaderError},
     frame_writer::{FrameWriter, FrameWriterError},
 };
-pub(crate) use self::{io_waiter::IoWaiter, io_waiters::IoWaiters};
+pub(crate) use self::{
+    io_waiter::{IoWaiter, WaitToken},
+    io_waiters::IoWaiters,
+};

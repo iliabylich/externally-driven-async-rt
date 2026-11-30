@@ -9,7 +9,7 @@ use rustix::fd::{AsFd, OwnedFd};
 
 use crate::{
     EventLoop, LoopStorage, NotEnoughResources,
-    io::IoWaiter,
+    io::{IoWaiter, WaitToken},
     net::NetError,
     selector::Direction,
     testing::{EventLoopTestingExt, assert_yields},
@@ -21,13 +21,17 @@ type Storage<'s, E> = LoopStorage<'s, E, 1, 1, 0, 1024, 1, 1>;
 
 async fn read_some(io: &IoWaiter, fd: &OwnedFd) -> rustix::io::Result<usize> {
     let mut buf = [0; 64];
-    io.retry(Direction::Read, || rustix::io::read(fd, &mut buf))
-        .await
+    io.retry(&mut WaitToken::new(Direction::Read), || {
+        rustix::io::read(fd, &mut buf)
+    })
+    .await
 }
 
 async fn write_some(io: &IoWaiter, fd: &OwnedFd) -> rustix::io::Result<usize> {
-    io.retry(Direction::Write, || rustix::io::write(fd, b"x"))
-        .await
+    io.retry(&mut WaitToken::new(Direction::Write), || {
+        rustix::io::write(fd, b"x")
+    })
+    .await
 }
 
 #[test]
