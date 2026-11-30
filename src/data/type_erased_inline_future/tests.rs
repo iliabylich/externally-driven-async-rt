@@ -42,10 +42,8 @@ fn finishing_keeps_the_output_until_cleared() {
 #[test]
 fn taking_the_output_moves_it_out() {
     let inline = TypeErasedInlineFuture::<64>::empty();
-    inline.write_future(ready(5));
+    let key = inline.write_future(ready(5));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(inline.poll(&mut cx), Poll::Ready(()));
-    // SAFETY: the finished inline future holds the `i32` output of its `Ready<i32>`.
-    let output = unsafe { inline.take_output::<i32>() };
-    assert_eq!(output, 5);
+    assert_eq!(inline.take_output(&key), 5);
 }

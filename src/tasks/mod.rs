@@ -5,7 +5,6 @@ mod task_reservation;
 mod wake_queue;
 
 use core::{
-    marker::PhantomData,
     pin::Pin,
     task::{self, Poll, ready},
 };
@@ -16,7 +15,11 @@ use self::{
     wake_queue::{WakeQueue, Woken},
 };
 pub use self::{slot_waiter_taken_error::SlotWaiterTakenError, task_reservation::TaskReservation};
-use crate::{Context, NotEnoughResources, data::pool::ObjectPool, waker_slot::WakerSlot};
+use crate::{
+    Context, NotEnoughResources,
+    data::{pool::ObjectPool, type_erased_inline_future::OutputKey},
+    waker_slot::WakerSlot,
+};
 
 #[must_use]
 pub(crate) struct Tasks<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
@@ -71,29 +74,33 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Ok((id, self.spawn_reserved(id, entry, future)))
     }
 
-    pub(crate) fn spawn_root<Fut>(&self, future: Fut)
+    pub(crate) fn spawn_root<Fut>(
+        &self,
+        future: Fut,
+    ) -> OutputKey<'_, 's, ROOT_TASK_SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
-        self.root.write_future(future);
+        let key = self.root.write_future(future);
         self.queue.push_root();
+        key
     }
 
     fn spawn_reserved<Fut>(
         &'s self,
         id: TaskId<'s, TASK_SIZE>,
-        entry: &PoolTask<'s, TASK_SIZE>,
+        entry: &'s PoolTask<'s, TASK_SIZE>,
         future: Fut,
     ) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
         Fut: Future + 's,
     {
-        entry.write_future(future);
+        let output = entry.write_future(future);
         self.queue.push(id.idx);
         JoinHandle {
             tasks: self,
             id,
-            output: PhantomData,
+            output,
         }
     }
 
@@ -133,12 +140,8 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         self.root.poll(&self.queue.root_waker())
     }
 
-    /// # Safety
-    ///
-    /// The root must have been written with a future whose output is `T` since its last `clear`.
-    pub(crate) unsafe fn take_root_output<T>(&self) -> T {
-        // SAFETY: guaranteed by the caller.
-        unsafe { self.root.take_output::<T>() }
+    pub(crate) fn take_root_output<T>(&self, key: &OutputKey<'_, 's, ROOT_TASK_SIZE, T>) -> T {
+        self.root.take_output(key)
     }
 
     fn run_task(&self, idx: u32) {
@@ -272,7 +275,7 @@ pub struct JoinHandle<
 > {
     tasks: &'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
     id: TaskId<'s, TASK_SIZE>,
-    output: PhantomData<*const Fut>,
+    output: OutputKey<'s, 's, TASK_SIZE, Fut::Output>,
 }
 
 impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fut: Future> Future
@@ -284,9 +287,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fu
         let Some(entry) = self.tasks.pool.get_versioned(self.id) else {
             unreachable!("a task is freed before its join handle is done with it");
         };
-        // SAFETY: only `spawn_reserved` builds a join handle, right after writing a `Fut` into the
-        // task of `id`, and the version of `id` still matches, so the task still holds it.
-        let output = ready!(unsafe { entry.poll_join::<Fut>(cx.waker()) });
+        let output = ready!(entry.poll_join(&self.output, cx.waker()));
         self.tasks.free(self.id, entry);
         Poll::Ready(output)
     }

@@ -8,6 +8,7 @@ pub use self::error::EventLoopError;
 
 use crate::{
     context::Context,
+    data::type_erased_inline_future::OutputKey,
     selector::{EVENTS_PER_CALL, Selector, SelectorEvent},
     storage::LoopStorage,
     tasks::Ran,
@@ -27,6 +28,7 @@ pub struct EventLoop<
     R = (),
 > {
     pub(crate) ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    root: OutputKey<'s, 's, ROOT_TASK_SIZE, R>,
     state: LoopState<R>,
 }
 
@@ -78,11 +80,12 @@ impl<
     {
         let selector = Selector::new()?;
         let ctx = storage.claim(selector);
+        let root = ctx.storage.tasks.spawn_root(f(ctx));
         let mut event_loop = Self {
             ctx,
+            root,
             state: LoopState::Running,
         };
-        ctx.storage.tasks.spawn_root(f(ctx));
         if ctx.storage.tasks.run_ready() == Ran::RootFinished {
             event_loop.finish()?;
             return Ok(event_loop);
@@ -156,9 +159,7 @@ impl<
     }
 
     fn finish(&mut self) -> rustix::io::Result<()> {
-        // SAFETY: the root has just finished, and `new` is its only writer, with a future whose
-        // output is `R`.
-        let output = unsafe { self.ctx.storage.tasks.take_root_output::<R>() };
+        let output = self.ctx.storage.tasks.take_root_output(&self.root);
         self.state = LoopState::Finished(output);
         self.ctx.storage.tasks.drop_all();
         self.flush()

@@ -4,7 +4,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use crate::data::type_erased_inline_future::TypeErasedInlineFuture;
+use crate::data::type_erased_inline_future::{OutputKey, TypeErasedInlineFuture};
 
 #[must_use]
 pub(super) struct TaskEntry<'s, const SIZE: usize> {
@@ -28,28 +28,24 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
         }
     }
 
-    pub(super) fn write_future<Fut>(&self, future: Fut)
+    pub(super) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
         if !matches!(self.state.get(), State::Empty) {
             unreachable!("the task entry is already occupied");
         }
-        self.future.write_future(future);
+        let key = self.future.write_future(future);
         self.state.set(State::Idle);
+        key
     }
 
-    /// # Safety
-    ///
-    /// The entry must have been written with a future whose output is `T` since its last `clear`.
-    pub(super) unsafe fn take_output<T>(&self) -> T {
+    pub(super) fn take_output<T>(&self, key: &OutputKey<'_, 's, SIZE, T>) -> T {
         let State::Finished = self.state.get() else {
             unreachable!("only a finished task has an output");
         };
         self.state.set(State::Empty);
-        // SAFETY: the caller guarantees that the entry was written with a future whose output is
-        // `T`, and it's `Finished`, so its inline future holds a `T`.
-        unsafe { self.future.take_output::<T>() }
+        self.future.take_output(key)
     }
 
     pub(super) const fn has_task(&self) -> bool {

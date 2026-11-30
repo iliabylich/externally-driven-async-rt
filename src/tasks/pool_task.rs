@@ -4,7 +4,10 @@ use core::{
     task::{Poll, Waker},
 };
 
-use crate::{data::pool::VersionedIndex, tasks::TaskEntry};
+use crate::{
+    data::{pool::VersionedIndex, type_erased_inline_future::OutputKey},
+    tasks::TaskEntry,
+};
 
 #[must_use]
 pub(super) struct PoolTask<'s, const SIZE: usize> {
@@ -33,12 +36,12 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
         }
     }
 
-    pub(super) fn write_future<Fut>(&self, future: Fut)
+    pub(super) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
         self.join.set(JoinState::Attached);
-        self.entry.write_future(future);
+        self.entry.write_future(future)
     }
 
     pub(super) const fn has_task(&self) -> bool {
@@ -60,16 +63,12 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
         }
     }
 
-    /// # Safety
-    ///
-    /// The task must have been written with `write_future::<Fut>` since its last `clear`.
-    pub(super) unsafe fn poll_join<Fut: Future>(&self, waker: &Waker) -> Poll<Fut::Output> {
+    pub(super) fn poll_join<T>(&self, key: &OutputKey<'_, 's, SIZE, T>, waker: &Waker) -> Poll<T> {
         match self.join.replace(JoinState::Waiting(waker.clone())) {
             JoinState::Attached | JoinState::Waiting(_) => Poll::Pending,
             JoinState::Finished => {
                 self.join.set(JoinState::Finished);
-                // SAFETY: the caller guarantees that the task was written with `Fut`.
-                Poll::Ready(unsafe { self.entry.take_output::<Fut::Output>() })
+                Poll::Ready(self.entry.take_output(key))
             }
             JoinState::Detached => unreachable!("a detached task has no join handle"),
         }

@@ -13,7 +13,14 @@ use core::{
 pub(crate) struct TypeErasedInlineFuture<'s, const SIZE: usize> {
     bytes: UnsafeCell<MaybeUninit<[u8; SIZE]>>,
     state: Cell<State>,
+    generation: Cell<u64>,
     borrows: PhantomData<Cell<&'s ()>>,
+}
+
+pub(crate) struct OutputKey<'f, 's, const SIZE: usize, T> {
+    future: &'f TypeErasedInlineFuture<'s, SIZE>,
+    generation: u64,
+    output: PhantomData<fn() -> T>,
 }
 
 #[derive(Clone, Copy)]
@@ -33,11 +40,12 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
         Self {
             bytes: UnsafeCell::new(MaybeUninit::uninit()),
             state: Cell::new(State::Empty),
+            generation: Cell::new(0),
             borrows: PhantomData,
         }
     }
 
-    pub(crate) fn write_future<Fut>(&self, future: Fut)
+    pub(crate) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
@@ -56,6 +64,15 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
             poll: poll_value::<Fut>,
             drop: drop_value::<Fut>,
         });
+        let Some(generation) = self.generation.get().checked_add(1) else {
+            unreachable!("an inline future can't be written 2^64 times");
+        };
+        self.generation.set(generation);
+        OutputKey {
+            future: self,
+            generation,
+            output: PhantomData,
+        }
     }
 
     pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
@@ -76,16 +93,18 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
         unsafe { poll(self.as_ptr::<()>(), &self.state, cx) }
     }
 
-    /// # Safety
-    ///
-    /// The inline future must hold an output of type `T`.
-    pub(crate) unsafe fn take_output<T>(&self) -> T {
+    pub(crate) fn take_output<T>(&self, key: &OutputKey<'_, 's, SIZE, T>) -> T {
+        if !core::ptr::eq(key.future, self) || key.generation != self.generation.get() {
+            unreachable!("an output key is used on a value it wasn't made for");
+        }
         let State::Output { .. } = self.state.get() else {
             unreachable!("only an output can be taken");
         };
         self.state.set(State::Empty);
-        // SAFETY: the caller guarantees that the bytes hold a `T`. The state is `Empty` now, so
-        // it's never dropped after being moved out here.
+        // SAFETY: `key` was returned by the `write_future` that wrote the value in the bytes (the
+        // generation matches, and every write changes it), and its `T` is the output type of that
+        // future. The state was `Output`, so the future has finished and the bytes hold its `T`.
+        // The state is `Empty` now, so it's never dropped after being moved out here.
         unsafe { self.as_ptr::<T>().read() }
     }
 
