@@ -1,7 +1,5 @@
-mod event_loop_ext;
 mod fd_ext;
-mod io;
 mod selector;
 mod sockets;
 
-use self::{event_loop_ext::EventLoopExt, fd_ext::FdExt, sockets::socketpair};
+use self::{fd_ext::FdExt, sockets::socketpair};
