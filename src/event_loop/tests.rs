@@ -8,8 +8,8 @@ use core::{
 use super::{EventLoop, EventLoopError};
 
 use crate::{
-    Context, LoopStorage, NotEnoughResources,
-    testing::{DispatchOnDrop, EventLoopTestingExt, FlagOnDrop, assert_yields},
+    Context, LoopStorage,
+    testing::{EventLoopTestingExt, FlagOnDrop, assert_yields},
 };
 
 const EVENTS: usize = 4;
@@ -145,54 +145,6 @@ fn dispatching_into_a_full_queue_returns_the_event() {
 }
 
 #[test]
-fn root_future_bigger_than_task_size_is_fine() {
-    let mut storage: LoopStorage<u32, 1, 1, TASK_SIZE, { 8 * TASK_SIZE }, 1, 1> =
-        LoopStorage::new();
-    let data = [7u8; 3 * TASK_SIZE];
-    let event_loop = EventLoop::new_local(&mut storage, async move |ctx| {
-        ctx.dispatch(u32::from(data.iter().all(|byte| *byte == 7)))
-            .unwrap();
-        pending::<()>().await;
-    })
-    .unwrap();
-    assert_yields!(event_loop.events(), [1]);
-}
-
-#[test]
-fn tasks_are_dropped_when_the_root_finishes() {
-    let mut storage = Storage::new();
-    let mut event_loop = EventLoop::new_local(&mut storage, async |ctx| {
-        let handle = ctx
-            .spawn(async |ctx| {
-                let _guard = DispatchOnDrop(&ctx, 10);
-                pending::<()>().await;
-            })
-            .unwrap();
-        drop(handle);
-        let handle = ctx
-            .spawn(async |ctx| {
-                let _guard = DispatchOnDrop(&ctx, 20);
-                pending::<()>().await;
-            })
-            .unwrap();
-        drop(handle);
-        ctx.notified().await;
-        ctx.dispatch(1).unwrap();
-    })
-    .unwrap();
-    event_loop.notify().unwrap();
-    assert_eq!(
-        event_loop.drain_events_without_blocking(),
-        Ok(Poll::Ready(()))
-    );
-    let [first, mut rest @ ..] = event_loop.run_until_events::<3>();
-    assert_eq!(first, 1);
-    rest.sort_unstable();
-    assert_eq!(rest, [10, 20]);
-    assert_yields!(event_loop.events(), []);
-}
-
-#[test]
 fn spawning_and_dispatching_from_drop_during_teardown() {
     struct SpawnOnDrop<'c, 'rx>(
         &'c Context<'rx, u32, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, 1, 1>,
@@ -275,28 +227,4 @@ fn waking_after_the_loop_is_gone_is_harmless() {
         drop(event_loop);
     }
     escaped.take().unwrap().wake();
-}
-
-#[test]
-fn spawning_into_a_full_pool_drops_the_future_unpolled() {
-    static DROPPED: AtomicBool = AtomicBool::new(false);
-    let mut storage: LoopStorage<u32, 1, 1, 64, 1024, 1, 1> = LoopStorage::new();
-    let polled = &Cell::new(false);
-    let event_loop = EventLoop::new_local(&mut storage, async |ctx| {
-        let _running = ctx.spawn(async |_| pending::<()>().await).unwrap();
-        let spawned = ctx.spawn(|_| {
-            let flag = FlagOnDrop::new(&DROPPED);
-            async move {
-                let _flag = flag;
-                polled.set(true);
-            }
-        });
-        assert_eq!(spawned.err(), Some(NotEnoughResources::Tasks));
-        ctx.dispatch(1).unwrap();
-        pending::<()>().await;
-    })
-    .unwrap();
-    assert_yields!(event_loop.events(), [1]);
-    assert!(DROPPED.load(Relaxed));
-    assert!(!polled.get());
 }

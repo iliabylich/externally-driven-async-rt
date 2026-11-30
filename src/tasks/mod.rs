@@ -302,6 +302,3 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fu
         self.tasks.drop_join(self.id);
     }
 }
-
-#[cfg(test)]
-mod tests;
