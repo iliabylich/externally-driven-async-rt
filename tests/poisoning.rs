@@ -11,17 +11,29 @@ use std::panic::catch_unwind;
 use externally_driven_async_rt::{EventLoop, EventLoopError, LoopStorage};
 
 type Storage<'s> = LoopStorage<'s, (), 1, 1, 64, 256, 1, 1>;
+type Loop<'s> = EventLoop<'s, (), 1, 1, 64, 256, 1, 1>;
+type LoopContext<'s> = externally_driven_async_rt::Context<'s, (), 1, 1, 64, 256, 1, 1>;
+
+fn new_local_event_loop<'s, F, Fut>(
+    storage: &'s mut Storage<'s>,
+    f: F,
+) -> Result<Loop<'s>, EventLoopError>
+where
+    F: FnOnce(LoopContext<'s>) -> Fut,
+    Fut: Future<Output = ()> + 's,
+{
+    // SAFETY: every test in this file drops the loop before its storage, never leaks it, and lets
+    // no waker outlive the storage.
+    unsafe { EventLoop::new(storage, f) }
+}
 
 #[test]
 fn a_panicking_drain_poisons_the_loop() {
     let mut storage = Storage::new();
-    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
-    let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, async |ctx| {
-            ctx.notified().await;
-            panic!("the root panics");
-        })
-    }
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        ctx.notified().await;
+        panic!("the root panics");
+    })
     .unwrap();
     event_loop.notify().unwrap();
     let drained = catch_unwind(AssertUnwindSafe(|| {
@@ -67,14 +79,11 @@ fn dropping_a_poisoned_loop_drops_the_panicked_future() {
     let mut storage = Storage::new();
     let dropped = Cell::new(false);
     let waker = Cell::new(None);
-    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
-    let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, |_| PanicsOnSecondPoll {
-            waker: &waker,
-            polled: false,
-            _flag: FlagOnDrop(&dropped),
-        })
-    }
+    let mut event_loop = new_local_event_loop(&mut storage, |_| PanicsOnSecondPoll {
+        waker: &waker,
+        polled: false,
+        _flag: FlagOnDrop(&dropped),
+    })
     .unwrap();
     waker.take().unwrap().wake();
     let drained = catch_unwind(AssertUnwindSafe(|| {
@@ -107,14 +116,11 @@ fn a_task_future_that_panics_in_drop_is_dropped_once() {
 
     let mut storage = Storage::new();
     let drops = Cell::new(0);
-    // SAFETY: the loop is dropped by the end of the test, before `storage`, and no waker outlives it.
-    let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, async |ctx| {
-            ctx.notified().await;
-            let _join = ctx.spawn(|_| PanicsOnDrop(&drops)).unwrap();
-            core::future::pending::<()>().await;
-        })
-    }
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        ctx.notified().await;
+        let _join = ctx.spawn(|_| PanicsOnDrop(&drops)).unwrap();
+        core::future::pending::<()>().await;
+    })
     .unwrap();
     event_loop.notify().unwrap();
     let drained = catch_unwind(AssertUnwindSafe(|| {
