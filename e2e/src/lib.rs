@@ -2,6 +2,7 @@ mod event_loop;
 mod flag_on_drop;
 mod is_readable_now;
 mod poll_once;
+mod temp_path;
 
 pub use self::{
     event_loop::{
@@ -11,4 +12,5 @@ pub use self::{
     flag_on_drop::FlagOnDrop,
     is_readable_now::is_readable_now,
     poll_once::poll_once,
+    temp_path::TempPath,
 };
