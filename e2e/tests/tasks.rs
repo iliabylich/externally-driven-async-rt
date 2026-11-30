@@ -13,7 +13,7 @@ const TICK: Duration = Duration::from_millis(1);
 
 fn counting(polls: &Cell<u32>) -> impl Future<Output = ()> + '_ {
     poll_fn(move |_| {
-        polls.set(polls.get().wrapping_add(1));
+        polls.set(polls.get() + 1);
         Poll::Pending
     })
 }
@@ -59,10 +59,10 @@ fn a_task_can_spawn_and_join_a_task() {
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let step = &step;
         ctx.spawn(async move |ctx| {
-            ctx.spawn(async move |_| step.replace(step.get().wrapping_add(1)))
+            ctx.spawn(async move |_| step.replace(step.get() + 1))
                 .unwrap()
                 .await;
-            step.replace(step.get().wrapping_add(1))
+            step.replace(step.get() + 1)
         })
         .unwrap()
         .await;
@@ -80,7 +80,7 @@ fn a_task_woken_during_its_poll_is_polled_again_in_the_same_drain() {
         let _task = ctx
             .spawn(async |_| {
                 poll_fn(|cx| {
-                    polls.set(polls.get().wrapping_add(1));
+                    polls.set(polls.get() + 1);
                     if polls.get() < 3 {
                         cx.waker().wake_by_ref();
                     }

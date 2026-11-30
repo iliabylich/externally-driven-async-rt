@@ -8,6 +8,7 @@
     deprecated_in_future,
     unused_lifetimes
 )]
+#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects, clippy::as_conversions))]
 
 mod context;
