@@ -5,7 +5,6 @@ mod io;
 mod notification;
 mod selector;
 mod sockets;
-mod tcp;
 mod udp;
 mod unix;
 
