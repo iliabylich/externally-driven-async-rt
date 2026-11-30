@@ -27,7 +27,7 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
 
     /// Finishes writing the previous frame and accepts `frame` as the next one.
     ///
-    /// `frame` is written by the next call to [`write_all`](Self::write_all) or
+    /// `frame` is written by the next call to [`write_frame`](Self::write_frame) or
     /// [`flush`](Self::flush).
     ///
     /// # Errors
@@ -37,7 +37,7 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn write_all(&mut self, frame: &[u8; N]) -> Result<(), FrameWriterError<W::Error>> {
+    pub async fn write_frame(&mut self, frame: &[u8; N]) -> Result<(), FrameWriterError<W::Error>> {
         self.flush().await?;
         self.buf = *frame;
         self.written = 0;
@@ -76,7 +76,7 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
     }
 }
 
-/// An error returned from [`FrameWriter::write_all`] and [`FrameWriter::flush`].
+/// An error returned from [`FrameWriter::write_frame`] and [`FrameWriter::flush`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameWriterError<E> {
     /// Writing failed.
@@ -170,9 +170,9 @@ mod tests {
     fn writes_frames_on_the_next_write_and_flush() {
         let mut writer = FrameWriter::<_, 5>::new(Sink::new(2, 16, None));
 
-        assert_eq!(poll_once(writer.write_all(b"hello")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
         assert_eq!(writer.inner.written(), b"");
-        assert_eq!(poll_once(writer.write_all(b"world")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"world")), Poll::Ready(Ok(())));
         assert_eq!(writer.inner.written(), b"hello");
         assert_eq!(writer.inner.flushed, 5);
         assert_eq!(poll_once(writer.flush()), Poll::Ready(Ok(())));
@@ -184,14 +184,14 @@ mod tests {
     fn resumes_a_cancelled_write() {
         let mut writer = FrameWriter::<_, 5>::new(Sink::new(2, 3, None));
 
-        assert_eq!(poll_once(writer.write_all(b"hello")), Poll::Ready(Ok(())));
-        assert_eq!(poll_once(writer.write_all(b"world")), Poll::Pending);
+        assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"world")), Poll::Pending);
         assert_eq!(writer.inner.written(), b"hel");
 
         writer.inner.room = 16;
         assert_eq!(poll_once(writer.flush()), Poll::Ready(Ok(())));
         assert_eq!(writer.inner.written(), b"hello");
-        assert_eq!(poll_once(writer.write_all(b"world")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"world")), Poll::Ready(Ok(())));
         assert_eq!(poll_once(writer.flush()), Poll::Ready(Ok(())));
         assert_eq!(writer.inner.written(), b"helloworld");
     }
@@ -200,7 +200,7 @@ mod tests {
     fn fails_when_zero_bytes_are_accepted() {
         let mut writer = FrameWriter::<_, 5>::new(Sink::new(0, 16, None));
 
-        assert_eq!(poll_once(writer.write_all(b"hello")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
         assert_eq!(
             poll_once(writer.flush()),
             Poll::Ready(Err(FrameWriterError::WriteZero))
@@ -211,7 +211,7 @@ mod tests {
     fn returns_syscall_errors() {
         let mut writer = FrameWriter::<_, 5>::new(Sink::new(2, 16, Some(Errno::PIPE)));
 
-        assert_eq!(poll_once(writer.write_all(b"hello")), Poll::Ready(Ok(())));
+        assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
         assert_eq!(
             poll_once(writer.flush()),
             Poll::Ready(Err(FrameWriterError::Io(Errno::PIPE)))

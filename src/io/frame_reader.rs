@@ -35,7 +35,7 @@ impl<R: AsyncRead, const N: usize> FrameReader<R, N> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn read_exact(&mut self) -> Result<Option<[u8; N]>, FrameReaderError<R::Error>> {
+    pub async fn read_frame(&mut self) -> Result<Option<[u8; N]>, FrameReaderError<R::Error>> {
         while self.filled < N {
             let Some(rest) = self.buf.get_mut(self.filled..) else {
                 unreachable!("filled is below N");
@@ -63,7 +63,7 @@ impl<R, const N: usize> FrameReader<R, N> {
     }
 }
 
-/// An error returned from [`FrameReader::read_exact`].
+/// An error returned from [`FrameReader::read_frame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameReaderError<E> {
     /// Reading failed.
@@ -131,11 +131,11 @@ mod tests {
         });
 
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Ok(Some(*b"hello")))
         );
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Ok(Some(*b"world")))
         );
     }
@@ -147,11 +147,11 @@ mod tests {
             end: None,
         });
 
-        assert_eq!(poll_once(reader.read_exact()), Poll::Pending);
+        assert_eq!(poll_once(reader.read_frame()), Poll::Pending);
 
         reader.inner.chunks = &[b"lo"];
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Ok(Some(*b"hello")))
         );
     }
@@ -164,10 +164,10 @@ mod tests {
         });
 
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Ok(Some(*b"hello")))
         );
-        assert_eq!(poll_once(reader.read_exact()), Poll::Ready(Ok(None)));
+        assert_eq!(poll_once(reader.read_frame()), Poll::Ready(Ok(None)));
     }
 
     #[test]
@@ -178,7 +178,7 @@ mod tests {
         });
 
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Err(FrameReaderError::UnexpectedEof))
         );
     }
@@ -191,7 +191,7 @@ mod tests {
         });
 
         assert_eq!(
-            poll_once(reader.read_exact()),
+            poll_once(reader.read_frame()),
             Poll::Ready(Err(FrameReaderError::Io(Errno::CONNRESET)))
         );
     }
