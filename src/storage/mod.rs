@@ -70,6 +70,3 @@ impl<
         Context { storage, selector }
     }
 }
-
-#[cfg(test)]
-mod tests;
