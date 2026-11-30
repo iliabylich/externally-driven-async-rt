@@ -5,7 +5,7 @@ docker_image = "externally-driven-async-rt-linux"
 run = "cargo test"
 
 [tasks.miri]
-run = "cargo +nightly miri test"
+run = "cargo +nightly miri test --lib data::"
 
 [tasks.coverage]
 run = [

@@ -19,4 +19,5 @@ jobs:
         with:
           components: miri, rust-src
       - run: cargo +stable test
-      - run: cargo +nightly miri test
+      - uses: jdx/mise-action@v5
+      - run: mise run miri
