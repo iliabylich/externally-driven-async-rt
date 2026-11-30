@@ -5,10 +5,5 @@ mod io;
 mod notification;
 mod selector;
 mod sockets;
-mod unix;
 
-use self::{
-    event_loop_ext::EventLoopExt,
-    fd_ext::FdExt,
-    sockets::{raw_accept, raw_socket, socketpair},
-};
+use self::{event_loop_ext::EventLoopExt, fd_ext::FdExt, sockets::socketpair};
