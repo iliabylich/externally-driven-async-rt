@@ -1,7 +1,7 @@
 use core::{
     cell::Cell,
     future::Future,
-    task::{Context, Poll, Waker, ready},
+    task::{Context, Poll, Waker},
 };
 
 use crate::data::type_erased_inline_future::TypeErasedInlineFuture;
@@ -9,19 +9,16 @@ use crate::data::type_erased_inline_future::TypeErasedInlineFuture;
 #[must_use]
 pub(super) struct TaskEntry<'s, const SIZE: usize> {
     future: TypeErasedInlineFuture<'s, SIZE>,
-    state: Cell<State<'s, SIZE>>,
+    state: Cell<State>,
 }
 
 #[derive(Clone, Copy)]
-enum State<'s, const SIZE: usize> {
+enum State {
     Empty,
-    Idle { poll: PollFn<'s, SIZE> },
+    Idle,
     Polling,
     Finished,
 }
-
-type PollFn<'s, const SIZE: usize> =
-    unsafe fn(&TypeErasedInlineFuture<'s, SIZE>, &mut Context<'_>) -> Poll<()>;
 
 impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
     pub(super) const fn new() -> Self {
@@ -39,9 +36,7 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
             unreachable!("the task entry is already occupied");
         }
         self.future.write_future(future);
-        self.state.set(State::Idle {
-            poll: poll_future::<Fut, SIZE>,
-        });
+        self.state.set(State::Idle);
     }
 
     /// # Safety
@@ -60,13 +55,13 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
     pub(super) const fn has_task(&self) -> bool {
         matches!(
             self.state.get(),
-            State::Idle { .. } | State::Polling | State::Finished
+            State::Idle | State::Polling | State::Finished
         )
     }
 
     pub(super) fn poll(&self, waker: &Waker) -> Poll<()> {
-        let poll = match self.state.replace(State::Polling) {
-            State::Idle { poll } => poll,
+        match self.state.replace(State::Polling) {
+            State::Idle => {}
             State::Polling => {
                 unreachable!(
                     "a task can't be polled while it's being polled or after its poll panicked"
@@ -76,13 +71,10 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
                 self.state.set(stale);
                 return Poll::Pending;
             }
-        };
-        // SAFETY: `poll` comes from `write_future`, which wrote the matching `Fut` into the
-        // private inline future, and only `write_future` writes into it, only when `Empty`. The
-        // state is `Polling` until `poll` returns, so nothing else uses the future meanwhile.
-        let polled = unsafe { poll(&self.future, &mut Context::from_waker(waker)) };
+        }
+        let polled = self.future.poll(&mut Context::from_waker(waker));
         if polled.is_pending() {
-            self.state.set(State::Idle { poll });
+            self.state.set(State::Idle);
             return Poll::Pending;
         }
         self.state.set(State::Finished);
@@ -93,20 +85,6 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
         self.state.set(State::Empty);
         self.future.clear();
     }
-}
-
-/// # Safety
-///
-/// `future` must hold a `Fut` that nothing else uses during the call.
-unsafe fn poll_future<Fut: Future, const SIZE: usize>(
-    future: &TypeErasedInlineFuture<'_, SIZE>,
-    cx: &mut Context<'_>,
-) -> Poll<()> {
-    // SAFETY: guaranteed by the caller, and the reference isn't used after this poll.
-    let output = ready!(unsafe { future.future_mut::<Fut>() }.poll(cx));
-    // SAFETY: the reference from `future_mut` is gone, so nothing borrows the `Fut` any more.
-    unsafe { future.replace_future_with_output::<Fut>(output) };
-    Poll::Ready(())
 }
 
 #[cfg(test)]

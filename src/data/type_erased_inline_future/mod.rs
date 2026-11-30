@@ -2,9 +2,10 @@ use core::{
     cell::{Cell, UnsafeCell},
     future::Future,
     marker::PhantomData,
-    mem::MaybeUninit,
+    mem::{DropGuard, MaybeUninit},
     pin::Pin,
     ptr::NonNull,
+    task::{Context, Poll, ready},
 };
 
 #[repr(C, align(16))]
@@ -18,11 +19,13 @@ pub(crate) struct TypeErasedInlineFuture<'s, const SIZE: usize> {
 #[derive(Clone, Copy)]
 enum State {
     Empty,
-    Future { drop: DropFn },
+    Future { poll: PollFn, drop: DropFn },
+    Polling { poll: PollFn, drop: DropFn },
     Output { drop: DropFn },
     Dropping,
 }
 
+type PollFn = unsafe fn(NonNull<()>, &Cell<State>, &mut Context<'_>) -> Poll<()>;
 type DropFn = unsafe fn(NonNull<()>);
 
 impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
@@ -50,42 +53,27 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
         // allowed. The state is `Empty`, so nothing is overwritten.
         unsafe { self.as_ptr::<Fut>().write(future) };
         self.state.set(State::Future {
+            poll: poll_value::<Fut>,
             drop: drop_value::<Fut>,
         });
     }
 
-    /// # Safety
-    ///
-    /// The inline future must hold a `Fut`, and the returned reference must be the only one to it
-    /// and must not be used after `replace_future_with_output` or `clear` is called.
-    pub(crate) unsafe fn future_mut<'f, Fut: Future>(&self) -> Pin<&'f mut Fut> {
-        let State::Future { .. } = self.state.get() else {
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        let State::Future { poll, drop } = self.state.get() else {
             unreachable!("only a future can be polled");
         };
-        // SAFETY: the caller guarantees that the bytes hold a `Fut` and that nothing else uses
-        // it. Nothing in the crate moves a `TypeErasedInlineFuture` that holds a value: they live
-        // in a `LoopStorage` that `EventLoop::new` mutably borrows for the rest of its life, and
-        // `EventLoop`'s `drop` clears them, so pinning holds.
-        unsafe { Pin::new_unchecked(self.as_ptr::<Fut>().as_mut()) }
-    }
-
-    /// # Safety
-    ///
-    /// The inline future must hold a `Fut` that nothing borrows.
-    pub(crate) unsafe fn replace_future_with_output<Fut: Future>(&self, output: Fut::Output) {
-        let State::Future { drop } = self.state.replace(State::Dropping) else {
-            unreachable!("only a future can be replaced with its output");
-        };
-        // SAFETY: `drop` was stored by `write_future` for the future in the bytes, which nothing
-        // borrows (guaranteed by the caller). The state is `Dropping` while it drops, so it's
-        // never dropped again, even if its drop panics.
-        unsafe { drop(self.as_ptr::<()>()) };
-        // SAFETY: `Fut::Output` fits `bytes` (asserted by `write_future`), and the future that
-        // was there has just been dropped.
-        unsafe { self.as_ptr::<Fut::Output>().write(output) };
-        self.state.set(State::Output {
-            drop: drop_value::<Fut::Output>,
+        self.state.set(State::Polling { poll, drop });
+        let _guard = DropGuard::new(&self.state, |state: &Cell<State>| {
+            if let State::Polling { poll, drop } = state.get() {
+                state.set(State::Future { poll, drop });
+            }
         });
+        // SAFETY: `poll` was stored by `write_future` for the future in the bytes. The state is
+        // `Polling` until it returns, so neither `poll` nor `clear` touches the future meanwhile.
+        // Nothing in the crate moves a `TypeErasedInlineFuture` that holds a value: they live in
+        // a `LoopStorage` that `EventLoop::new` mutably borrows for the rest of its life, and
+        // `EventLoop`'s `drop` clears them, so pinning holds.
+        unsafe { poll(self.as_ptr::<()>(), &self.state, cx) }
     }
 
     /// # Safety
@@ -102,14 +90,18 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
     }
 
     pub(crate) fn clear(&self) {
-        let (State::Future { drop } | State::Output { drop }) = self.state.get() else {
-            return;
+        let drop = match self.state.get() {
+            State::Future { drop, .. } | State::Output { drop } => drop,
+            State::Polling { .. } => {
+                unreachable!("an inline future can't be cleared while it's being polled")
+            }
+            State::Empty | State::Dropping => return,
         };
         self.state.set(State::Dropping);
         // SAFETY: `drop` was stored by the write of the value that is in the bytes, and the
-        // state is `Dropping` while it drops, so it's dropped exactly once. A reference from
-        // `future_mut` is never used after `clear` (its contract). The value borrows only for
-        // `'s`, which is still alive while `self` is used.
+        // state is `Dropping` while it drops, so it's dropped exactly once. The state isn't
+        // `Polling`, so nothing borrows the value. The value borrows only for `'s`, which is still
+        // alive while `self` is used.
         unsafe { drop(self.as_ptr::<()>()) };
         self.state.set(State::Empty);
     }
@@ -117,6 +109,31 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
     const fn as_ptr<T>(&self) -> NonNull<T> {
         NonNull::from_ref(&self.bytes).cast()
     }
+}
+
+/// # Safety
+///
+/// `value` must point to a pinned `Fut` that nothing else uses during the call, in the bytes of
+/// the inline future whose state is `state`. `Fut::Output` must fit those bytes.
+unsafe fn poll_value<Fut: Future>(
+    value: NonNull<()>,
+    state: &Cell<State>,
+    cx: &mut Context<'_>,
+) -> Poll<()> {
+    // SAFETY: guaranteed by the caller, and the reference isn't used after this poll.
+    let future = unsafe { Pin::new_unchecked(value.cast::<Fut>().as_mut()) };
+    let output = ready!(future.poll(cx));
+    state.set(State::Dropping);
+    // SAFETY: the future has finished and nothing borrows it. The state is `Dropping` while it
+    // drops, so it's never dropped again, even if its drop panics.
+    unsafe { core::ptr::drop_in_place(value.cast::<Fut>().as_ptr()) };
+    // SAFETY: `Fut::Output` fits the bytes (guaranteed by the caller), and the future that was
+    // there has just been dropped.
+    unsafe { value.cast::<Fut::Output>().write(output) };
+    state.set(State::Output {
+        drop: drop_value::<Fut::Output>,
+    });
+    Poll::Ready(())
 }
 
 /// # Safety
