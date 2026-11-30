@@ -1,5 +1,3 @@
-#![cfg(not(miri))]
-
 mod event_loop;
 mod event_loop_ext;
 mod fd_ext;

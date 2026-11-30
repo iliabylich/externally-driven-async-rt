@@ -1,10 +1,8 @@
 mod direction;
-#[cfg(miri)]
-mod dummy;
-#[cfg(all(any(target_os = "linux", target_os = "android"), not(miri)))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod epoll;
 mod kernel_timer;
-#[cfg(all(target_os = "macos", not(miri)))]
+#[cfg(target_os = "macos")]
 mod kqueue;
 mod selector_event;
 mod timer_change;
@@ -16,11 +14,9 @@ use core::time::Duration;
 
 use rustix::fd::{AsFd, BorrowedFd};
 
-#[cfg(miri)]
-use self::dummy::DummySelector as Backend;
-#[cfg(all(any(target_os = "linux", target_os = "android"), not(miri)))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use self::epoll::EpollSelector as Backend;
-#[cfg(all(target_os = "macos", not(miri)))]
+#[cfg(target_os = "macos")]
 use self::kqueue::KqueueSelector as Backend;
 pub(crate) use self::{
     direction::{Direction, Directions},
