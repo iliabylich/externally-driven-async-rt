@@ -1,10 +1,8 @@
 use core::{future::Future, time::Duration};
 
 use crate::{
-    Either2, NotEnoughResources, select2,
-    selector::Selector,
+    JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout, selector::Selector,
     storage::LoopStorage,
-    tasks::{SlotWaiterTakenError, TaskReservation},
 };
 
 /// A handle of the event loop that you are currently in.
@@ -70,11 +68,7 @@ impl<
     pub fn spawn<F, Fut>(
         &self,
         f: F,
-    ) -> Result<
-        impl Future<Output = Fut::Output>
-        + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, F, Fut>,
-        NotEnoughResources,
-    >
+    ) -> Result<JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
     where
         F: FnOnce(Self) -> Fut,
         Fut: Future + 's,
@@ -97,14 +91,7 @@ impl<
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub fn reserve_task(
-        &self,
-    ) -> impl Future<
-        Output = Result<
-            TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
-            SlotWaiterTakenError,
-        >,
-    > + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+    pub const fn reserve_task(&self) -> Reserve<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE> {
         self.storage.tasks.reserve()
     }
 
@@ -117,11 +104,7 @@ impl<
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub fn sleep(
-        &self,
-        duration: Duration,
-    ) -> impl Future<Output = Result<(), NotEnoughResources>>
-    + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+    pub fn sleep(&self, duration: Duration) -> Sleep<'s, TIMERS> {
         let timers = &self.storage.timers;
         timers.sleep_until(timers.now().saturating_add(duration))
     }
@@ -135,19 +118,8 @@ impl<
     /// # Cancel safety
     ///
     /// This method is cancel safe if `future` is.
-    pub fn timeout<F: Future>(
-        &self,
-        duration: Duration,
-        future: F,
-    ) -> impl Future<Output = Result<MaybeTimedOut<F::Output>, NotEnoughResources>> {
-        let sleep = self.sleep(duration);
-        async move {
-            match select2(future, sleep).await {
-                Either2::Left(output) => Ok(MaybeTimedOut::Completed(output)),
-                Either2::Right(Ok(())) => Ok(MaybeTimedOut::Timeout),
-                Either2::Right(Err(err)) => Err(err),
-            }
-        }
+    pub fn timeout<F: Future>(&self, duration: Duration, future: F) -> Timeout<'s, F, TIMERS> {
+        Timeout::new(future, self.sleep(duration))
     }
 
     /// Waits until [`EventLoop::notify`](crate::EventLoop::notify) is called.
@@ -160,10 +132,7 @@ impl<
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub fn notified(
-        &self,
-    ) -> impl Future<Output = ()> + use<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-    {
+    pub const fn notified(&self) -> Notified<'s> {
         self.storage.notification.notified()
     }
 }
@@ -195,15 +164,6 @@ impl<
 {
 }
 
-/// Result of the [`Context::timeout`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaybeTimedOut<T> {
-    /// Operation has timed out.
-    Timeout,
-    /// Operation has completed.
-    Completed(T),
-}
-
 #[cfg(test)]
 mod tests {
     use core::{
@@ -214,9 +174,8 @@ mod tests {
         time::Duration,
     };
 
-    use super::MaybeTimedOut;
     use crate::{
-        LoopStorage,
+        LoopStorage, MaybeTimedOut,
         selector::Selector,
         tasks::Ran,
         testing::{FlagOnDrop, assert_yields, fake_instant, wake_expired_timers},

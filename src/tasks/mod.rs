@@ -6,7 +6,6 @@ mod wake_queue;
 
 use core::{
     marker::PhantomData,
-    mem::DropGuard,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -44,28 +43,11 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         self.queue.claim();
     }
 
-    pub(crate) async fn reserve(
-        &'s self,
-    ) -> Result<TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError> {
-        if let Some((id, entry)) = self.pool.alloc() {
-            return Ok(TaskReservation::new(self, id, entry));
+    pub(crate) const fn reserve(&'s self) -> Reserve<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE> {
+        Reserve {
+            tasks: Some(self),
+            waiting: false,
         }
-        if self.slot_waiter.is_set() {
-            return Err(SlotWaiterTakenError);
-        }
-        let guard = DropGuard::new(self, |tasks: &Self| {
-            tasks.slot_waiter.take();
-        });
-        let (id, entry) = core::future::poll_fn(|cx| {
-            if let Some(allocated) = self.pool.alloc() {
-                return Poll::Ready(allocated);
-            }
-            self.slot_waiter.store(cx.waker());
-            Poll::Pending
-        })
-        .await;
-        drop(guard);
-        Ok(TaskReservation::new(self, id, entry))
     }
 
     pub(crate) fn spawn<Fut>(
@@ -184,8 +166,57 @@ pub(crate) enum Ran {
     RootFinished,
 }
 
+/// A future returned by [`Context::reserve_task`](crate::Context::reserve_task).
+#[must_use = "futures do nothing unless polled"]
+pub struct Reserve<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> {
+    tasks: Option<&'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>>,
+    waiting: bool,
+}
+
+impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Future
+    for Reserve<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+{
+    type Output =
+        Result<TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>, SlotWaiterTakenError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let Some(tasks) = this.tasks else {
+            unreachable!("a finished reserve can't be polled again");
+        };
+        if let Some((id, entry)) = tasks.pool.alloc() {
+            if this.waiting {
+                drop(tasks.slot_waiter.take());
+            }
+            this.tasks = None;
+            return Poll::Ready(Ok(TaskReservation::new(tasks, id, entry)));
+        }
+        if !this.waiting && tasks.slot_waiter.is_set() {
+            this.tasks = None;
+            return Poll::Ready(Err(SlotWaiterTakenError));
+        }
+        tasks.slot_waiter.store(cx.waker());
+        this.waiting = true;
+        Poll::Pending
+    }
+}
+
+impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Drop
+    for Reserve<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+{
+    fn drop(&mut self) {
+        if let Some(tasks) = self.tasks
+            && self.waiting
+        {
+            drop(tasks.slot_waiter.take());
+        }
+    }
+}
+
+/// A future returned by [`Context::spawn`](crate::Context::spawn) and
+/// [`TaskReservation::spawn`], resolves to the output of the task.
 #[must_use]
-pub(crate) struct JoinHandle<
+pub struct JoinHandle<
     's,
     const TASKS: usize,
     const TASK_SIZE: usize,

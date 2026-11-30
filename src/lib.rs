@@ -33,9 +33,11 @@ mod testing;
 mod time;
 mod waker_slot;
 
-pub use context::{Context, MaybeTimedOut};
+pub use context::Context;
 pub use event_loop::{EventLoop, EventLoopError};
 pub use not_enough_resources::NotEnoughResources;
+pub use notify::Notified;
 pub use select::{Either2, Either3, select2, select3};
 pub use storage::LoopStorage;
-pub use tasks::{SlotWaiterTakenError, TaskReservation};
+pub use tasks::{JoinHandle, Reserve, SlotWaiterTakenError, TaskReservation};
+pub use time::{MaybeTimedOut, Sleep, Timeout};

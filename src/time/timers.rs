@@ -1,7 +1,8 @@
 use core::{
     cell::Cell,
-    mem::DropGuard,
-    task::{Poll, Waker},
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll, Waker},
 };
 
 use crate::{
@@ -65,25 +66,12 @@ impl<const N: usize> Timers<N> {
         Ok(index)
     }
 
-    pub(crate) async fn sleep_until(&self, deadline: Instant) -> Result<(), NotEnoughResources> {
-        let index = Cell::new(None);
-        let _guard = DropGuard::new(&index, |index: &Cell<Option<TimerIndex>>| {
-            if let Some(index) = index.get() {
-                self.release(index);
-            }
-        });
-        core::future::poll_fn(|cx| {
-            if self.now() >= deadline {
-                return Poll::Ready(Ok(()));
-            }
-            if let Some(index) = index.get() {
-                self.set_waker(index, cx.waker());
-                return Poll::Pending;
-            }
-            index.set(Some(self.alloc(deadline, cx.waker())?));
-            Poll::Pending
-        })
-        .await
+    pub(crate) const fn sleep_until(&self, deadline: Instant) -> Sleep<'_, N> {
+        Sleep {
+            timers: Some(self),
+            deadline,
+            index: None,
+        }
     }
 
     fn set_waker(&self, index: TimerIndex, waker: &Waker) {
@@ -115,6 +103,56 @@ impl<const N: usize> Timers<N> {
             unreachable!("armed timer {idx} has no waker");
         };
         Some(waker)
+    }
+}
+
+/// A future returned by [`Context::sleep`](crate::Context::sleep).
+#[must_use = "futures do nothing unless polled"]
+pub struct Sleep<'t, const N: usize> {
+    timers: Option<&'t Timers<N>>,
+    deadline: Instant,
+    index: Option<TimerIndex>,
+}
+
+impl<const N: usize> Future for Sleep<'_, N> {
+    type Output = Result<(), NotEnoughResources>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let Some(timers) = this.timers else {
+            unreachable!("a finished sleep can't be polled again");
+        };
+        if timers.now() >= this.deadline {
+            if let Some(index) = this.index.take() {
+                timers.release(index);
+            }
+            this.timers = None;
+            return Poll::Ready(Ok(()));
+        }
+        if let Some(index) = this.index {
+            timers.set_waker(index, cx.waker());
+            return Poll::Pending;
+        }
+        match timers.alloc(this.deadline, cx.waker()) {
+            Ok(index) => {
+                this.index = Some(index);
+                Poll::Pending
+            }
+            Err(err) => {
+                this.timers = None;
+                Poll::Ready(Err(err))
+            }
+        }
+    }
+}
+
+impl<const N: usize> Drop for Sleep<'_, N> {
+    fn drop(&mut self) {
+        if let Some(timers) = self.timers
+            && let Some(index) = self.index
+        {
+            timers.release(index);
+        }
     }
 }
 

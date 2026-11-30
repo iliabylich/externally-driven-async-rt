@@ -25,7 +25,7 @@ The whole concept of the library is to define an async closure, wrap it with the
 + [`LoopStorage`] - the storage
     + also holds the epoll/kqueue instance, which [`EventLoop::new`] creates
     + borrowed mutably by the [`EventLoop`], so it can live on the stack, in a `Box`, or in a `static` that hands out a `&'static mut` (a `Mutex` or a `static mut` accessed through `&raw mut`)
-    + can be used by only one [`EventLoop`] ever, creating a second one with the same storage returns [`EventLoopError::StorageAlreadyUsed`], even after the first one is dropped
+    + can be used by only one [`EventLoop`] ever: it stays borrowed for the rest of its life, so creating a second one with the same storage doesn't compile, even after the first one is dropped
 + [`Context`] - a shared handle to interact with the event loop
     + provides methods like [`Context::spawn`], [`Context::sleep`]
     + is an argument of most network related operations like [`net::TcpStream::connect`]

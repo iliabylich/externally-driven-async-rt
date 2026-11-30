@@ -1,4 +1,9 @@
-use core::{cell::Cell, mem::DropGuard, task::Poll};
+use core::{
+    cell::Cell,
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll},
+};
 
 use rustix::io::Errno;
 
@@ -43,17 +48,11 @@ impl IoWaiter {
         self.ready.set(self.ready.get().without(direction));
     }
 
-    pub(crate) async fn ready(&self, direction: Direction) {
-        let waker = self.waker(direction);
-        let _guard = DropGuard::new(waker, |waker: &WakerSlot| drop(waker.take()));
-        core::future::poll_fn(|cx| {
-            if self.ready.get().contains(direction) {
-                return Poll::Ready(());
-            }
-            waker.store(cx.waker());
-            Poll::Pending
-        })
-        .await;
+    pub(crate) const fn ready(&self, direction: Direction) -> Ready<'_> {
+        Ready {
+            io: Some(self),
+            direction,
+        }
     }
 
     pub(crate) async fn retry<T>(
@@ -75,6 +74,38 @@ impl IoWaiter {
         match direction {
             Direction::Read => &self.reader,
             Direction::Write => &self.writer,
+        }
+    }
+}
+
+#[must_use = "futures do nothing unless polled"]
+pub(crate) struct Ready<'w> {
+    io: Option<&'w IoWaiter>,
+    direction: Direction,
+}
+
+impl Future for Ready<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let Some(io) = self.io else {
+            unreachable!("a finished ready future can't be polled again");
+        };
+        let waker = io.waker(self.direction);
+        if !io.ready.get().contains(self.direction) {
+            waker.store(cx.waker());
+            return Poll::Pending;
+        }
+        drop(waker.take());
+        self.get_mut().io = None;
+        Poll::Ready(())
+    }
+}
+
+impl Drop for Ready<'_> {
+    fn drop(&mut self) {
+        if let Some(io) = self.io {
+            drop(io.waker(self.direction).take());
         }
     }
 }

@@ -1,4 +1,4 @@
-use crate::tasks::{PoolTask, TaskId, Tasks};
+use crate::tasks::{JoinHandle, PoolTask, TaskId, Tasks};
 
 /// A task reservation that can be used to spawn a task without waiting for a free slot.
 #[must_use = "a reservation holds a task slot until it is spawned into or dropped"]
@@ -33,10 +33,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     /// finished. A finished task keeps its slot until the join handle returns its output.
     /// Dropping the handle detaches the task, which keeps running until it finishes and then
     /// drops its output.
-    pub fn spawn<Fut>(
-        self,
-        future: Fut,
-    ) -> impl Future<Output = Fut::Output> + use<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    pub fn spawn<Fut>(self, future: Fut) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
         Fut: Future + 's,
     {

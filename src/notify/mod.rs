@@ -1,7 +1,8 @@
 use core::{
     cell::Cell,
-    mem::DropGuard,
-    task::{Poll, Waker},
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll},
 };
 
 use crate::waker_slot::WakerSlot;
@@ -27,22 +28,40 @@ impl Notification {
         }
     }
 
-    fn poll(&self, waker: &Waker) -> Poll<()> {
-        if self.pending.replace(false) {
-            return Poll::Ready(());
+    pub(crate) const fn notified(&self) -> Notified<'_> {
+        Notified {
+            notification: Some(self),
         }
-        self.waker.store(waker);
-        Poll::Pending
     }
+}
 
-    pub(crate) async fn notified(&self) {
-        let registered = DropGuard::new(self, Self::forget_waker);
-        core::future::poll_fn(|cx| self.poll(cx.waker())).await;
-        DropGuard::dismiss(registered);
+/// A future returned by [`Context::notified`](crate::Context::notified).
+#[must_use = "futures do nothing unless polled"]
+pub struct Notified<'n> {
+    notification: Option<&'n Notification>,
+}
+
+impl Future for Notified<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let Some(notification) = self.notification else {
+            unreachable!("a finished notified future can't be polled again");
+        };
+        if !notification.pending.replace(false) {
+            notification.waker.store(cx.waker());
+            return Poll::Pending;
+        }
+        self.get_mut().notification = None;
+        Poll::Ready(())
     }
+}
 
-    fn forget_waker(&self) {
-        drop(self.waker.take());
+impl Drop for Notified<'_> {
+    fn drop(&mut self) {
+        if let Some(notification) = self.notification {
+            drop(notification.waker.take());
+        }
     }
 }
 
