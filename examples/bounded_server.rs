@@ -159,8 +159,7 @@ async fn accept_loop(ctx: &Context<'_>, addr: SocketAddr) {
             }
         };
         ctx.dispatch(Event::Connected(peer)).unwrap();
-        let ctx = *ctx;
-        let handle = task.spawn(async move {
+        let handle = task.spawn(async move |ctx| {
             let event = serve(&ctx, stream, peer).await;
             ctx.dispatch(event).unwrap();
         });

@@ -91,8 +91,10 @@ impl<
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub const fn reserve_task(&self) -> Reserve<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE> {
-        self.storage.tasks.reserve()
+    pub const fn reserve_task(
+        &self,
+    ) -> Reserve<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+        Reserve::new(*self)
     }
 
     /// Sleeps for `duration`.

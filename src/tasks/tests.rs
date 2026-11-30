@@ -7,6 +7,8 @@ use core::{
 };
 
 use crate::{
+    LoopStorage,
+    selector::Selector,
     tasks::{Ran, SlotWaiterTakenError, TaskId, Tasks},
     testing::{FlagOnDrop, TasksTestingExt, counting_waker},
 };
@@ -372,10 +374,12 @@ fn a_task_can_spawn_and_join_a_task() {
 
 #[test]
 fn reserve_waits_until_a_task_finishes() {
-    let tasks = &Tasks::<1, 1024, 0>::claimed();
+    let mut storage: LoopStorage<(), 1, 1, 1024, 0, 1, 1> = LoopStorage::new();
+    let ctx = storage.claim(Selector::new().unwrap());
+    let tasks = &ctx.storage.tasks;
     let mut cx = Context::from_waker(Waker::noop());
     drop(tasks.spawn(async {}).unwrap());
-    let mut reserve = pin!(tasks.reserve());
+    let mut reserve = pin!(ctx.reserve_task());
     assert!(reserve.as_mut().poll(&mut cx).is_pending());
     assert!(tasks.slot_waiter.is_set());
     let _ = tasks.run_ready();
@@ -385,11 +389,13 @@ fn reserve_waits_until_a_task_finishes() {
 
 #[test]
 fn a_second_reserve_gets_an_error() {
-    let tasks = &Tasks::<1, 1024, 0>::claimed();
+    let mut storage: LoopStorage<(), 1, 1, 1024, 0, 1, 1> = LoopStorage::new();
+    let ctx = storage.claim(Selector::new().unwrap());
+    let tasks = &ctx.storage.tasks;
     let mut cx = Context::from_waker(Waker::noop());
     drop(tasks.spawn(async {}).unwrap());
-    let mut first = pin!(tasks.reserve());
-    let mut second = pin!(tasks.reserve());
+    let mut first = pin!(ctx.reserve_task());
+    let mut second = pin!(ctx.reserve_task());
     assert!(first.as_mut().poll(&mut cx).is_pending());
     assert!(matches!(
         second.as_mut().poll(&mut cx),

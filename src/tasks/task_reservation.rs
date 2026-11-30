@@ -1,30 +1,46 @@
-use crate::tasks::{JoinHandle, PoolTask, TaskId, Tasks};
+use crate::{
+    Context,
+    tasks::{JoinHandle, PoolTask, TaskId},
+};
 
 /// A task reservation that can be used to spawn a task without waiting for a free slot.
 #[must_use = "a reservation holds a task slot until it is spawned into or dropped"]
 pub struct TaskReservation<
     's,
+    E: 'static,
+    const EVENTS: usize,
     const TASKS: usize,
     const TASK_SIZE: usize,
     const ROOT_TASK_SIZE: usize,
+    const TIMERS: usize,
+    const FDS: usize,
 > {
-    tasks: &'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+    ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
     id: TaskId<'s, TASK_SIZE>,
     entry: &'s PoolTask<'s, TASK_SIZE>,
 }
 
-impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
-    TaskReservation<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+impl<
+    's,
+    E: 'static,
+    const EVENTS: usize,
+    const TASKS: usize,
+    const TASK_SIZE: usize,
+    const ROOT_TASK_SIZE: usize,
+    const TIMERS: usize,
+    const FDS: usize,
+> TaskReservation<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
     pub(super) const fn new(
-        tasks: &'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+        ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
         id: TaskId<'s, TASK_SIZE>,
         entry: &'s PoolTask<'s, TASK_SIZE>,
     ) -> Self {
-        Self { tasks, id, entry }
+        Self { ctx, id, entry }
     }
 
-    /// Spawns a task using a reserved slot that is held by this [`TaskReservation`].
+    /// Spawns a task with a given async closure, using a reserved slot that is held by this
+    /// [`TaskReservation`].
     ///
     /// The future and its output share `TASK_SIZE` bytes: the bigger of the two plus a tag must
     /// fit, and both must be aligned to at most 16 bytes, otherwise the program doesn't compile.
@@ -33,21 +49,30 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     /// finished. A finished task keeps its slot until the join handle returns its output.
     /// Dropping the handle detaches the task, which keeps running until it finishes and then
     /// drops its output.
-    pub fn spawn<Fut>(self, future: Fut) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    pub fn spawn<F, Fut>(self, f: F) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
     where
+        F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
         Fut: Future + 's,
     {
-        let Self { tasks, id, entry } = self;
+        let future = f(self.ctx);
+        let Self { ctx, id, entry } = self;
         core::mem::forget(self);
-        tasks.spawn_reserved(id, entry, future)
+        ctx.storage.tasks.spawn_reserved(id, entry, future)
     }
 }
 
-impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Drop
-    for TaskReservation<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
+impl<
+    E: 'static,
+    const EVENTS: usize,
+    const TASKS: usize,
+    const TASK_SIZE: usize,
+    const ROOT_TASK_SIZE: usize,
+    const TIMERS: usize,
+    const FDS: usize,
+> Drop for TaskReservation<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
 {
     fn drop(&mut self) {
-        self.tasks.free(self.id, self.entry);
+        self.ctx.storage.tasks.free(self.id, self.entry);
     }
 }
 
@@ -56,37 +81,42 @@ mod tests {
     use core::{
         future::{Future, pending},
         pin::pin,
-        sync::atomic::{AtomicBool, Ordering::Relaxed},
         task::{Context, Poll, Waker},
     };
 
     use crate::{
-        NotEnoughResources,
-        tasks::{TaskReservation, Tasks, Woken},
-        testing::TasksTestingExt,
+        LoopStorage, NotEnoughResources,
+        selector::Selector,
+        tasks::{TaskReservation, Woken},
+        testing::assert_yields,
     };
 
+    type Storage<'s, const TASKS: usize> = LoopStorage<'s, u32, 1, TASKS, 64, 0, 1, 1>;
+
     #[test]
-    fn spawning_runs_the_task() {
-        static RAN: AtomicBool = AtomicBool::new(false);
-        let tasks = &Tasks::<1, 64, 0>::claimed();
+    fn spawning_runs_the_task_with_the_context() {
+        let mut storage = Storage::<1>::new();
+        let ctx = storage.claim(Selector::new().unwrap());
+        let tasks = &ctx.storage.tasks;
         let (id, entry) = tasks.pool.alloc().unwrap();
         let mut handle =
-            pin!(TaskReservation::new(tasks, id, entry).spawn(async { RAN.store(true, Relaxed) }));
+            pin!(TaskReservation::new(ctx, id, entry).spawn(async |ctx| ctx.dispatch(1).unwrap()));
         let _ = tasks.run_ready();
-        assert!(RAN.load(Relaxed));
+        assert_yields!(ctx.storage.events.iter_removing(), [1]);
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(handle.as_mut().poll(&mut cx), Poll::Ready(()));
     }
 
     #[test]
     fn dropping_frees_the_slot_and_wakes_the_waiter() {
-        let tasks = &Tasks::<2, 64, 0>::claimed();
+        let mut storage = Storage::<2>::new();
+        let ctx = storage.claim(Selector::new().unwrap());
+        let tasks = &ctx.storage.tasks;
         let (waiter, _) = tasks.spawn_task(pending::<()>()).unwrap();
         let _ = tasks.run_ready();
         let (id, entry) = tasks.pool.alloc().unwrap();
-        let reservation = TaskReservation::new(tasks, id, entry);
-        let mut reserve = pin!(tasks.reserve());
+        let reservation = TaskReservation::new(ctx, id, entry);
+        let mut reserve = pin!(ctx.reserve_task());
         let waker = tasks.queue.waker(waiter.idx);
         let mut cx = Context::from_waker(&waker);
         assert!(reserve.as_mut().poll(&mut cx).is_pending());
@@ -97,9 +127,11 @@ mod tests {
 
     #[test]
     fn a_reserved_slot_is_not_handed_to_spawn() {
-        let tasks = &Tasks::<1, 64, 0>::claimed();
+        let mut storage = Storage::<1>::new();
+        let ctx = storage.claim(Selector::new().unwrap());
+        let tasks = &ctx.storage.tasks;
         let (id, entry) = tasks.pool.alloc().unwrap();
-        let _reservation = TaskReservation::new(tasks, id, entry);
+        let _reservation = TaskReservation::new(ctx, id, entry);
         assert!(matches!(
             tasks.spawn_task(async {}),
             Err(NotEnoughResources::Tasks)
