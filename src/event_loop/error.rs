@@ -7,6 +7,10 @@ pub enum EventLoopError {
     /// panicked before, the [`EventLoop`](crate::EventLoop) may be in an inconsistent state, so it
     /// refuses to run. Its tasks are dropped once it's dropped.
     Poisoned,
+    /// The root future has finished, and its output has already been returned by
+    /// [`EventLoop::drain_events_without_blocking`](crate::EventLoop::drain_events_without_blocking)
+    /// or [`EventLoop::spin`](crate::EventLoop::spin).
+    AlreadyFinished,
 }
 
 impl core::fmt::Display for EventLoopError {
@@ -14,6 +18,7 @@ impl core::fmt::Display for EventLoopError {
         match self {
             Self::Io(errno) => write!(f, "event loop IO error: {errno}"),
             Self::Poisoned => f.write_str("the event loop panicked before and is poisoned"),
+            Self::AlreadyFinished => f.write_str("the event loop has already finished"),
         }
     }
 }
@@ -53,6 +58,10 @@ mod tests {
             (
                 EventLoopError::Poisoned,
                 "the event loop panicked before and is poisoned",
+            ),
+            (
+                EventLoopError::AlreadyFinished,
+                "the event loop has already finished",
             ),
         ] {
             let mut prefix = StartsWith(expected);

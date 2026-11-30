@@ -5,7 +5,7 @@ use core::{
     task::Poll,
 };
 
-use super::EventLoop;
+use super::{EventLoop, EventLoopError};
 
 use crate::{
     Context, LoopStorage, NotEnoughResources,
@@ -24,15 +24,36 @@ fn root_finishing_during_new_finishes_the_loop() {
     let mut storage = Storage::new();
     let mut event_loop = EventLoop::new_local(&mut storage, async |ctx| {
         ctx.dispatch(1).unwrap();
+        7
     })
     .unwrap();
     assert_yields!(event_loop.events(), [1]);
-    for _ in 0..2 {
-        assert_eq!(
-            event_loop.drain_events_without_blocking(),
-            Ok(Poll::Ready(()))
-        );
-    }
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready(7))
+    );
+}
+
+#[test]
+fn draining_a_finished_loop_again_is_an_error() {
+    let mut storage: Storage = Storage::new();
+    let mut event_loop = EventLoop::new_local(&mut storage, async |_| 7).unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready(7))
+    );
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Err(EventLoopError::AlreadyFinished)
+    );
+    assert_eq!(event_loop.spin(), Err(EventLoopError::AlreadyFinished));
+}
+
+#[test]
+fn spin_returns_the_output_of_the_root() {
+    let mut storage: Storage = Storage::new();
+    let mut event_loop = EventLoop::new_local(&mut storage, async |_| 7).unwrap();
+    assert_eq!(event_loop.spin(), Ok(7));
 }
 
 #[test]
@@ -65,10 +86,6 @@ fn root_finishing_inside_a_drain() {
         Ok(Poll::Ready(()))
     );
     assert_yields!(event_loop.events(), [2, 3]);
-    assert_eq!(
-        event_loop.drain_events_without_blocking(),
-        Ok(Poll::Ready(()))
-    );
 }
 
 #[test]

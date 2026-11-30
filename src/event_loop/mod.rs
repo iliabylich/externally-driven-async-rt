@@ -1,6 +1,6 @@
 mod error;
 
-use core::{task::Poll, time::Duration};
+use core::{mem, task::Poll, time::Duration};
 
 use rustix::fd::{AsFd, BorrowedFd};
 
@@ -24,14 +24,16 @@ pub struct EventLoop<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
+    R = (),
 > {
     pub(crate) ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-    state: LoopState,
+    state: LoopState<R>,
 }
 
-enum LoopState {
+enum LoopState<R> {
     Running,
-    Finished,
+    Finished(R),
+    Done,
     Poisoned,
 }
 
@@ -44,13 +46,14 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+    R,
+> EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
 {
     /// Creates an event loop and polls given future, along with every task it wakes, until no
     /// task is woken.
     ///
-    /// If the future finishes right away, the loop is finished from the start: every drain
-    /// returns `Ok(Poll::Ready(()))`.
+    /// If the future finishes right away, the loop is finished from the start: the first drain
+    /// returns its output.
     ///
     /// The future must fit `ROOT_TASK_SIZE` bytes and be aligned to at most 16 bytes, otherwise
     /// the program doesn't compile.
@@ -71,7 +74,7 @@ impl<
     ) -> Result<Self, EventLoopError>
     where
         F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
-        Fut: Future<Output = ()> + 's,
+        Fut: Future<Output = R> + 's,
     {
         let selector = Selector::new()?;
         let ctx = storage.claim(selector);
@@ -95,8 +98,8 @@ impl<
     /// It keeps polling until no future is woken, so a future that wakes itself
     /// every time it's polled makes this method loop forever.
     ///
-    /// Returns `Poll::Ready(())` once the root future has finished, every later call returns it
-    /// too. Tasks are dropped when the root finishes.
+    /// Returns `Poll::Ready` with the output of the root future once it has finished. Tasks are
+    /// dropped when the root finishes.
     ///
     /// # Errors
     ///
@@ -104,11 +107,13 @@ impl<
     ///
     /// 1. epoll/kqueue returned an error
     /// 2. a previous call panicked, the event loop is poisoned then
-    pub fn drain_events_without_blocking(&mut self) -> Result<Poll<()>, EventLoopError> {
+    /// 3. the loop has already returned the output of the root future
+    pub fn drain_events_without_blocking(&mut self) -> Result<Poll<R>, EventLoopError> {
         self.drain(Some(Duration::ZERO))
     }
 
-    /// Runs the event loop on the current thread until the root future finishes.
+    /// Runs the event loop on the current thread until the root future finishes, returns its
+    /// output.
     ///
     /// This is the way to use the runtime as the main one, without an external event loop:
     /// it blocks in epoll/kqueue until there is something to do, then drains like
@@ -123,17 +128,21 @@ impl<
     ///
     /// 1. epoll/kqueue returned an error
     /// 2. a previous call panicked, the event loop is poisoned then
-    pub fn spin(&mut self) -> Result<(), EventLoopError> {
-        while self.drain(None)?.is_pending() {
+    /// 3. the loop has already returned the output of the root future
+    pub fn spin(&mut self) -> Result<R, EventLoopError> {
+        loop {
+            if let Poll::Ready(output) = self.drain(None)? {
+                return Ok(output);
+            }
             self.ctx.storage.events.clear();
         }
-        Ok(())
     }
 
-    fn drain(&mut self, timeout: Option<Duration>) -> Result<Poll<()>, EventLoopError> {
+    fn drain(&mut self, timeout: Option<Duration>) -> Result<Poll<R>, EventLoopError> {
         match self.state {
             LoopState::Running => {}
-            LoopState::Finished => return Ok(Poll::Ready(())),
+            LoopState::Finished(_) => return Ok(Poll::Ready(self.take_output())),
+            LoopState::Done => return Err(EventLoopError::AlreadyFinished),
             LoopState::Poisoned => return Err(EventLoopError::Poisoned),
         }
         self.state = LoopState::Poisoned;
@@ -143,13 +152,23 @@ impl<
             return Ok(Poll::Pending);
         }
         self.finish()?;
-        Ok(Poll::Ready(()))
+        Ok(Poll::Ready(self.take_output()))
     }
 
     fn finish(&mut self) -> rustix::io::Result<()> {
-        self.state = LoopState::Finished;
+        // SAFETY: the root has just finished, and `new` is its only writer, with a future whose
+        // output is `R`.
+        let output = unsafe { self.ctx.storage.tasks.take_root_output::<R>() };
+        self.state = LoopState::Finished(output);
         self.ctx.storage.tasks.drop_all();
         self.flush()
+    }
+
+    fn take_output(&mut self) -> R {
+        let LoopState::Finished(output) = mem::replace(&mut self.state, LoopState::Done) else {
+            unreachable!("only a finished loop has an output");
+        };
+        output
     }
 
     fn run_until_idle(&self, mut timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {
@@ -227,7 +246,8 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> Drop for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+    R,
+> Drop for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
 {
     fn drop(&mut self) {
         self.ctx.storage.tasks.drop_all();
@@ -243,7 +263,8 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> AsFd for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+    R,
+> AsFd for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
 {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.ctx.selector.as_fd()

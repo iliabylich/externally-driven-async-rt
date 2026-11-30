@@ -41,15 +41,15 @@ impl<'s, const SIZE: usize> TaskEntry<'s, SIZE> {
 
     /// # Safety
     ///
-    /// The entry must have been written with `write_future::<Fut>` since its last `clear`.
-    pub(super) unsafe fn take_output<Fut: Future>(&self) -> Fut::Output {
+    /// The entry must have been written with a future whose output is `T` since its last `clear`.
+    pub(super) unsafe fn take_output<T>(&self) -> T {
         let State::Finished = self.state.get() else {
             unreachable!("only a finished task has an output");
         };
         self.state.set(State::Empty);
-        // SAFETY: the caller guarantees that the entry holds a `Fut`, and it's `Finished`, so its
-        // inline future holds a `Fut::Output`.
-        unsafe { self.future.take_output::<Fut::Output>() }
+        // SAFETY: the caller guarantees that the entry was written with a future whose output is
+        // `T`, and it's `Finished`, so its inline future holds a `T`.
+        unsafe { self.future.take_output::<T>() }
     }
 
     pub(super) const fn has_task(&self) -> bool {

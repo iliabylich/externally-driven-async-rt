@@ -80,7 +80,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
 
     pub(crate) fn spawn_root<Fut>(&self, future: Fut)
     where
-        Fut: Future<Output = ()> + 's,
+        Fut: Future + 's,
     {
         self.root.write_future(future);
         self.queue.push_root();
@@ -137,9 +137,15 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     }
 
     fn run_root(&self) -> Poll<()> {
-        ready!(self.root.poll(&self.queue.root_waker()));
-        self.root.clear();
-        Poll::Ready(())
+        self.root.poll(&self.queue.root_waker())
+    }
+
+    /// # Safety
+    ///
+    /// The root must have been written with a future whose output is `T` since its last `clear`.
+    pub(crate) unsafe fn take_root_output<T>(&self) -> T {
+        // SAFETY: guaranteed by the caller.
+        unsafe { self.root.take_output::<T>() }
     }
 
     fn run_task(&self, idx: u32) {

@@ -69,7 +69,7 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
             JoinState::Finished => {
                 self.join.set(JoinState::Finished);
                 // SAFETY: the caller guarantees that the task was written with `Fut`.
-                Poll::Ready(unsafe { self.entry.take_output::<Fut>() })
+                Poll::Ready(unsafe { self.entry.take_output::<Fut::Output>() })
             }
             JoinState::Detached => unreachable!("a detached task has no join handle"),
         }

@@ -231,7 +231,6 @@ fn root_finishing_stops_the_run() {
     let _ = tasks.spawn_task(counting(&polls)).unwrap();
     assert_eq!(tasks.run_ready(), Ran::RootFinished);
     assert_eq!(polls.get(), 0);
-    assert!(!tasks.root.has_task());
 }
 
 #[test]

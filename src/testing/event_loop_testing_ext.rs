@@ -1,5 +1,3 @@
-use core::task::Poll;
-
 use crate::{Context, EventLoop, EventLoopError, LoopStorage, testing::FdTestingExt};
 
 pub(crate) trait EventLoopTestingExt<
@@ -11,6 +9,7 @@ pub(crate) trait EventLoopTestingExt<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
+    R,
 >: Sized
 {
     fn new_local<F, Fut>(
@@ -19,7 +18,7 @@ pub(crate) trait EventLoopTestingExt<
     ) -> Result<Self, EventLoopError>
     where
         F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
-        Fut: Future<Output = ()> + 's;
+        Fut: Future<Output = R> + 's;
 
     fn run_until_events<const N: usize>(&mut self) -> [E; N];
 }
@@ -33,8 +32,9 @@ impl<
     const ROOT_TASK_SIZE: usize,
     const TIMERS: usize,
     const FDS: usize,
-> EventLoopTestingExt<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-    for EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
+    R,
+> EventLoopTestingExt<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
+    for EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
 {
     fn new_local<F, Fut>(
         storage: &'s mut LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
@@ -42,7 +42,7 @@ impl<
     ) -> Result<Self, EventLoopError>
     where
         F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
-        Fut: Future<Output = ()> + 's,
+        Fut: Future<Output = R> + 's,
     {
         // SAFETY: this constructor exists only in tests, and every test drops the loop before its
         // storage, never leaks it, and lets no waker outlive the storage.
@@ -59,7 +59,7 @@ impl<
                     self.wait_readable_blocking(2000),
                     "the loop never became ready"
                 );
-                assert_eq!(self.drain_events_without_blocking(), Ok(Poll::Pending));
+                assert!(self.drain_events_without_blocking().unwrap().is_pending());
             }
         })
     }

@@ -52,12 +52,13 @@ const FDS: usize = 1;
 
 type Event = &'static str;
 type Storage<'s> = LoopStorage<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
+type Loop<'s> = EventLoop<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut storage = Storage::new();
     // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
     let mut event_loop = unsafe {
-        EventLoop::new(&mut storage, async |ctx| loop {
+        Loop::new(&mut storage, async |ctx| loop {
             ctx.sleep(Duration::from_secs(1)).await.unwrap();
             ctx.dispatch("hello").unwrap();
         })
