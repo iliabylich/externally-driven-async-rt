@@ -1,4 +1,3 @@
 mod assert_yields;
-mod flag_on_drop;
 
-pub(crate) use self::{assert_yields::assert_yields, flag_on_drop::FlagOnDrop};
+pub(crate) use self::assert_yields::assert_yields;

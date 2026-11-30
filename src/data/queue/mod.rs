@@ -1,6 +1,6 @@
 use core::cell::Cell;
 
-use crate::conversions::u32_to_usize;
+use crate::data::u32_to_usize;
 
 #[must_use]
 pub(crate) struct Queue<const N: usize> {

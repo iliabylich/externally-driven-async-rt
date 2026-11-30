@@ -1,4 +1,4 @@
-use crate::conversions::u32_to_usize;
+use crate::data::u32_to_usize;
 use core::cell::Cell;
 
 pub(super) struct Slot {

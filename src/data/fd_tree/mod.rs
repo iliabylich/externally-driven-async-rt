@@ -2,7 +2,7 @@ use core::cell::Cell;
 
 use rustix::fd::RawFd;
 
-use crate::conversions::u32_to_usize;
+use crate::data::u32_to_usize;
 
 const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
 

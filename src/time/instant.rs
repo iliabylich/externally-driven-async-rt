@@ -1,6 +1,6 @@
 use core::time::Duration;
 
-use crate::sys::monotonic_nanos;
+use rustix::time::{ClockId, clock_gettime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[must_use]
@@ -19,4 +19,13 @@ impl Instant {
     pub(crate) const fn saturating_sub(self, earlier: Self) -> Duration {
         Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }
+}
+
+#[must_use]
+fn monotonic_nanos() -> u64 {
+    let time = clock_gettime(ClockId::Monotonic);
+    time.tv_sec
+        .cast_unsigned()
+        .saturating_mul(1_000_000_000)
+        .saturating_add(u64::try_from(time.tv_nsec).unwrap_or_default())
 }

@@ -12,7 +12,6 @@
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects, clippy::as_conversions))]
 
 mod context;
-mod conversions;
 mod data;
 mod errors;
 mod event_loop;
@@ -25,7 +24,6 @@ mod select;
 mod selector;
 mod storage;
 mod strace;
-mod sys;
 mod tasks;
 #[cfg(test)]
 mod testing;

@@ -4,7 +4,7 @@ mod slot;
 use core::cell::Cell;
 
 pub(crate) use self::index::VersionedIndex;
-use crate::conversions::u32_to_usize;
+use crate::data::u32_to_usize;
 use slot::{FreeSlotView, Slot, SlotView, UsedSlotView};
 
 #[must_use]

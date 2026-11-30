@@ -5,7 +5,14 @@ use core::{
 };
 
 use super::queue::{Popped, Queue};
-use crate::{conversions::u32_to_usize, sys::ThreadId};
+use crate::data::u32_to_usize;
+
+// SAFETY: matches `pthread_t pthread_self(void)` from libc, where `pthread_t` is a pointer on
+// macOS (an `unsigned long` on Linux), both `usize`-sized; it has no preconditions.
+#[link(name = "c")]
+unsafe extern "C" {
+    safe fn pthread_self() -> usize;
+}
 
 const UNCLAIMED: usize = 0;
 
@@ -52,7 +59,7 @@ impl<const N: usize> WakeQueue<N> {
     }
 
     pub(crate) fn claim(&self) {
-        self.owner.store(ThreadId::current().to_raw(), Relaxed);
+        self.owner.store(pthread_self(), Relaxed);
     }
 
     pub(crate) fn waker(&self, idx: u32) -> Waker {
@@ -137,7 +144,7 @@ unsafe fn wake<const N: usize>(ptr: *const ()) {
     };
     assert_eq!(
         queue.owner.load(Relaxed),
-        ThreadId::current().to_raw(),
+        pthread_self(),
         "a Waker must only be woken on the thread of its EventLoop"
     );
     if idx == queue.root_idx {
