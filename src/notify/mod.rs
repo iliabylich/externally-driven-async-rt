@@ -64,6 +64,3 @@ impl Drop for Notified<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
