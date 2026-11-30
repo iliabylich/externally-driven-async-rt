@@ -4,17 +4,14 @@ use core::{
     task::{RawWaker, RawWakerVTable, Waker},
 };
 
-use crate::{
-    conversions::u32_to_usize,
-    data::queue::{Popped, Queue},
-    sys::ThreadId,
-};
+use super::queue::{Popped, Queue};
+use crate::{conversions::u32_to_usize, sys::ThreadId};
 
 const UNCLAIMED: usize = 0;
 
 #[repr(C)]
 #[must_use]
-pub(super) struct WakeQueue<const N: usize> {
+pub(crate) struct WakeQueue<const N: usize> {
     owner: AtomicUsize,
     queue: Queue<N>,
     idxs: [u32; N],
@@ -23,13 +20,13 @@ pub(super) struct WakeQueue<const N: usize> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
-pub(super) enum Woken {
+pub(crate) enum Woken {
     Root,
     Task(u32),
 }
 
 impl<const N: usize> WakeQueue<N> {
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         const {
             assert!(N > 0, "wake queue capacity must not be zero");
             assert!(
@@ -54,11 +51,11 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(super) fn claim(&self) {
+    pub(crate) fn claim(&self) {
         self.owner.store(ThreadId::current().to_raw(), Relaxed);
     }
 
-    pub(super) fn waker(&self, idx: u32) -> Waker {
+    pub(crate) fn waker(&self, idx: u32) -> Waker {
         self.assert_claimed();
         let idx = u32_to_usize(idx);
         if idx >= N {
@@ -78,7 +75,7 @@ impl<const N: usize> WakeQueue<N> {
         unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
     }
 
-    pub(super) fn root_waker(&self) -> Waker {
+    pub(crate) fn root_waker(&self) -> Waker {
         self.assert_claimed();
         let ptr = core::ptr::from_ref(self)
             .wrapping_byte_add(offset_of!(Self, root_idx))
@@ -99,15 +96,15 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(super) fn push(&self, idx: u32) {
+    pub(crate) fn push(&self, idx: u32) {
         self.queue.push(idx);
     }
 
-    pub(super) fn push_root(&self) {
+    pub(crate) fn push_root(&self) {
         self.queue.push_extra();
     }
 
-    pub(super) fn pop(&self) -> Option<Woken> {
+    pub(crate) fn pop(&self) -> Option<Woken> {
         match self.queue.pop() {
             None => None,
             Some(Popped::Extra) => Some(Woken::Root),
@@ -153,70 +150,4 @@ unsafe fn wake<const N: usize>(ptr: *const ()) {
 const fn drop_waker(_: *const ()) {}
 
 #[cfg(test)]
-mod tests {
-    use super::{WakeQueue, Woken};
-    use crate::testing::assert_yields;
-
-    #[test]
-    fn waking_pushes_the_slot() {
-        let q = &WakeQueue::<2>::new();
-        q.claim();
-        let waker = q.waker(1);
-        waker.wake_by_ref();
-        assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
-        let clone = waker.clone();
-        drop(waker);
-        clone.wake();
-        assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
-    }
-
-    #[test]
-    fn duplicate_wakes_queue_the_slot_once() {
-        let q = &WakeQueue::<2>::new();
-        q.claim();
-        let waker = q.waker(0);
-        waker.wake_by_ref();
-        waker.wake_by_ref();
-        waker.wake();
-        assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
-    }
-
-    #[test]
-    fn waking_after_the_queue_was_mutated() {
-        let q = &WakeQueue::<2>::new();
-        q.claim();
-        let waker = q.waker(0);
-        q.push(1);
-        waker.wake_by_ref();
-        assert_eq!(q.pop(), Some(Woken::Task(1)));
-        waker.wake();
-        assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
-    }
-
-    #[test]
-    fn dropping_does_not_wake() {
-        let q = &WakeQueue::<2>::new();
-        q.claim();
-        let waker = q.waker(0);
-        drop(waker.clone());
-        drop(waker);
-        assert_eq!(q.pop(), None);
-    }
-
-    #[test]
-    fn waking_the_root_queues_it_in_order() {
-        let q = &WakeQueue::<2>::new();
-        q.claim();
-        let root = q.root_waker();
-        q.push(1);
-        root.wake_by_ref();
-        q.push(0);
-        let clone = root.clone();
-        drop(root);
-        clone.wake();
-        assert_yields!(
-            core::iter::from_fn(|| q.pop()),
-            [Woken::Task(1), Woken::Root, Woken::Task(0)]
-        );
-    }
-}
+mod tests;

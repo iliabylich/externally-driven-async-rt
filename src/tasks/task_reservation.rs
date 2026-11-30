@@ -85,10 +85,8 @@ mod tests {
     };
 
     use crate::{
-        LoopStorage, NotEnoughResources,
-        selector::Selector,
-        tasks::{TaskReservation, Woken},
-        testing::assert_yields,
+        LoopStorage, NotEnoughResources, data::wake_queue::Woken, selector::Selector,
+        tasks::TaskReservation, testing::assert_yields,
     };
 
     type Storage<'s, const TASKS: usize> = LoopStorage<'s, u32, 1, TASKS, 64, 0, 1, 1>;

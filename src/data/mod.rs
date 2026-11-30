@@ -5,3 +5,4 @@ pub(crate) mod pool;
 pub(crate) mod queue;
 pub(crate) mod ring_buffer;
 pub(crate) mod type_erased_inline_future;
+pub(crate) mod wake_queue;

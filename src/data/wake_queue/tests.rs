@@ -1,0 +1,65 @@
+use super::{WakeQueue, Woken};
+use crate::testing::assert_yields;
+
+#[test]
+fn waking_pushes_the_slot() {
+    let q = &WakeQueue::<2>::new();
+    q.claim();
+    let waker = q.waker(1);
+    waker.wake_by_ref();
+    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
+    let clone = waker.clone();
+    drop(waker);
+    clone.wake();
+    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
+}
+
+#[test]
+fn duplicate_wakes_queue_the_slot_once() {
+    let q = &WakeQueue::<2>::new();
+    q.claim();
+    let waker = q.waker(0);
+    waker.wake_by_ref();
+    waker.wake_by_ref();
+    waker.wake();
+    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
+}
+
+#[test]
+fn waking_after_the_queue_was_mutated() {
+    let q = &WakeQueue::<2>::new();
+    q.claim();
+    let waker = q.waker(0);
+    q.push(1);
+    waker.wake_by_ref();
+    assert_eq!(q.pop(), Some(Woken::Task(1)));
+    waker.wake();
+    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
+}
+
+#[test]
+fn dropping_does_not_wake() {
+    let q = &WakeQueue::<2>::new();
+    q.claim();
+    let waker = q.waker(0);
+    drop(waker.clone());
+    drop(waker);
+    assert_eq!(q.pop(), None);
+}
+
+#[test]
+fn waking_the_root_queues_it_in_order() {
+    let q = &WakeQueue::<2>::new();
+    q.claim();
+    let root = q.root_waker();
+    q.push(1);
+    root.wake_by_ref();
+    q.push(0);
+    let clone = root.clone();
+    drop(root);
+    clone.wake();
+    assert_yields!(
+        core::iter::from_fn(|| q.pop()),
+        [Woken::Task(1), Woken::Root, Woken::Task(0)]
+    );
+}

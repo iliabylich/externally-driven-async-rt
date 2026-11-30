@@ -2,7 +2,6 @@ mod pool_task;
 mod slot_waiter_taken_error;
 mod task_entry;
 mod task_reservation;
-mod wake_queue;
 
 use core::{
     pin::Pin,
@@ -12,12 +11,15 @@ use core::{
 use self::{
     pool_task::{PoolTask, Slot, TaskId},
     task_entry::TaskEntry,
-    wake_queue::{WakeQueue, Woken},
 };
 pub use self::{slot_waiter_taken_error::SlotWaiterTakenError, task_reservation::TaskReservation};
 use crate::{
     Context, NotEnoughResources,
-    data::{pool::ObjectPool, type_erased_inline_future::OutputKey},
+    data::{
+        pool::ObjectPool,
+        type_erased_inline_future::OutputKey,
+        wake_queue::{WakeQueue, Woken},
+    },
     waker_slot::WakerSlot,
 };
 
