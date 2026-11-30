@@ -19,6 +19,7 @@ rustix = { version = "1", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+test-support = { path = "tests/support" }
 rustix = { version = "1", default-features = false, features = [
     "fs",
     "process",
