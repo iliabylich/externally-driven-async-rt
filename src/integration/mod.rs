@@ -5,7 +5,6 @@ mod io;
 mod notification;
 mod selector;
 mod sockets;
-mod udp;
 mod unix;
 
 use self::{
