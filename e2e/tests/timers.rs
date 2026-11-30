@@ -101,6 +101,31 @@ fn a_dropped_sleep_does_not_wake_the_loop() {
 }
 
 #[test]
+fn an_earlier_sleep_rearms_the_timer() {
+    let period = Duration::from_millis(10);
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut long = pin!(ctx.sleep(LONG));
+        poll_once(long.as_mut()).await;
+        ctx.notified().await;
+        ctx.sleep(period).await
+    })
+    .unwrap();
+    event_loop.notify().unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+
+    thread::sleep(period * 10);
+    assert!(is_readable_now(&event_loop));
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready(Ok(())))
+    );
+}
+
+#[test]
 fn a_finished_sleep_frees_its_timer() {
     let mut storage = Storage::new();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {

@@ -1,4 +1,4 @@
-use core::{pin::pin, task::Poll};
+use core::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
 use std::{
     io::{Read, Write},
     os::unix::net,
@@ -183,4 +183,31 @@ fn a_read_wakes_with_eof_when_the_peer_closes() {
         event_loop.drain_events_without_blocking(),
         Ok(Poll::Ready(Ok(0)))
     );
+}
+
+#[test]
+fn a_dropped_read_does_not_wake_its_task() {
+    let path = TempPath::new("stream-dropped-read");
+    let listener = net::UnixListener::bind(&path.0).unwrap();
+    let addr = path.addr().unwrap();
+    let polls = Cell::new(0);
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
+        poll_once(pin!(stream.read(&mut [0; 1]))).await;
+        poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            Poll::<()>::Pending
+        })
+        .await;
+    })
+    .unwrap();
+
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.write_all(b"x").unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+    assert_eq!(polls.get(), 1);
 }

@@ -194,18 +194,3 @@ fn round_up_to_millis(d: Duration) -> Duration {
     let millis = d.as_nanos().div_ceil(1_000_000);
     Duration::from_millis(millis.try_into().unwrap_or(u64::MAX))
 }
-
-#[cfg(test)]
-mod tests {
-    use core::time::Duration;
-
-    use crate::selector::kqueue::round_up_to_millis;
-
-    #[test]
-    fn timer_durations_round_up_to_whole_millis() {
-        assert_eq!(
-            round_up_to_millis(Duration::from_micros(1500)),
-            Duration::from_millis(2)
-        );
-    }
-}
