@@ -60,7 +60,7 @@ impl Future for Notified<'_> {
 impl Drop for Notified<'_> {
     fn drop(&mut self) {
         if let Some(notification) = self.notification {
-            drop(notification.waker.take());
+            notification.waker.drop();
         }
     }
 }

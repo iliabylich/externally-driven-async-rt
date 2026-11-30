@@ -29,6 +29,10 @@ impl WakerSlot {
         self.0.replace(None)
     }
 
+    pub(crate) fn drop(&self) {
+        drop(self.take());
+    }
+
     pub(crate) const fn is_set(&self) -> bool {
         let waker = self.0.replace(None);
         let is_set = waker.is_some();

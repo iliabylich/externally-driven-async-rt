@@ -80,7 +80,7 @@ impl<const N: usize> Timers<N> {
 
     fn release(&self, index: TimerIndex) {
         let timer = self.entry(index);
-        timer.waker.take();
+        timer.waker.drop();
         if self.armed.contains(index.idx) {
             self.armed.remove(index.idx);
         }

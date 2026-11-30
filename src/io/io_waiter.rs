@@ -96,7 +96,7 @@ impl Future for Ready<'_> {
             waker.store(cx.waker());
             return Poll::Pending;
         }
-        drop(waker.take());
+        waker.drop();
         self.get_mut().io = None;
         Poll::Ready(())
     }
@@ -105,7 +105,7 @@ impl Future for Ready<'_> {
 impl Drop for Ready<'_> {
     fn drop(&mut self) {
         if let Some(io) = self.io {
-            drop(io.waker(self.direction).take());
+            io.waker(self.direction).drop();
         }
     }
 }

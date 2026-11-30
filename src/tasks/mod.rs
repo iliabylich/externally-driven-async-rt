@@ -186,7 +186,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         };
         if let Some((id, entry)) = tasks.pool.alloc() {
             if this.waiting {
-                drop(tasks.slot_waiter.take());
+                tasks.slot_waiter.drop();
             }
             this.tasks = None;
             return Poll::Ready(Ok(TaskReservation::new(tasks, id, entry)));
@@ -208,7 +208,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> Dr
         if let Some(tasks) = self.tasks
             && self.waiting
         {
-            drop(tasks.slot_waiter.take());
+            tasks.slot_waiter.drop();
         }
     }
 }
