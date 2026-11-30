@@ -15,6 +15,9 @@ pub type Loop<'s, R = ()> =
 pub type LoopContext<'s> =
     Context<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
 
+/// # Errors
+///
+/// Returns the error of [`EventLoop::new`].
 pub fn new_local_event_loop<'s, R, F, Fut>(
     storage: &'s mut Storage<'s>,
     f: F,

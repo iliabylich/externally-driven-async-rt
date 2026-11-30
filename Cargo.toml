@@ -19,7 +19,6 @@ rustix = { version = "1", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-test-support = { path = "tests/support" }
 rustix = { version = "1", default-features = false, features = [
     "fs",
     "process",
@@ -27,7 +26,14 @@ rustix = { version = "1", default-features = false, features = [
     "thread",
 ] }
 
-[lints.clippy]
+[lints]
+workspace = true
+
+[workspace]
+members = ["e2e"]
+default-members = [".", "e2e"]
+
+[workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 unwrap_used = "deny"

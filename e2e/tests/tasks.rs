@@ -6,10 +6,8 @@ use core::{
     time::Duration,
 };
 
+use e2e::{FlagOnDrop, LoopContext, Storage, TASK_SIZE, TASKS, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{NotEnoughResources, SlotWaiterTakenError};
-use test_support::{
-    FlagOnDrop, LoopContext, Storage, TASK_SIZE, TASKS, new_local_event_loop, poll_once,
-};
 
 const TICK: Duration = Duration::from_millis(1);
 

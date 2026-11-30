@@ -5,8 +5,8 @@ use core::{
     time::Duration,
 };
 
+use e2e::{FlagOnDrop, Storage, TIMERS, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{MaybeTimedOut, NotEnoughResources};
-use test_support::{FlagOnDrop, Storage, TIMERS, new_local_event_loop, poll_once};
 
 const LONG: Duration = Duration::from_secs(3600);
 
