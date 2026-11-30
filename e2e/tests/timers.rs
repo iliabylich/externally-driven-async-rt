@@ -2,10 +2,12 @@ use core::{
     cell::{Cell, RefCell},
     future::{pending, ready},
     pin::{Pin, pin},
+    task::Poll,
     time::Duration,
 };
+use std::thread;
 
-use e2e::{FlagOnDrop, Storage, TIMERS, new_local_event_loop, poll_once};
+use e2e::{FlagOnDrop, Storage, TIMERS, is_readable_now, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{MaybeTimedOut, NotEnoughResources};
 
 const LONG: Duration = Duration::from_secs(3600);
@@ -73,6 +75,29 @@ fn dropping_a_pending_sleep_frees_its_timer() {
     })
     .unwrap();
     assert_eq!(event_loop.spin(), Ok(Ok(())));
+}
+
+#[test]
+fn a_dropped_sleep_does_not_wake_the_loop() {
+    let period = Duration::from_millis(10);
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        {
+            let mut sleep = pin!(ctx.sleep(period));
+            poll_once(sleep.as_mut()).await;
+            ctx.notified().await;
+        }
+        pending::<()>().await;
+    })
+    .unwrap();
+    event_loop.notify().unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+
+    thread::sleep(period * 2);
+    assert!(!is_readable_now(&event_loop));
 }
 
 #[test]

@@ -4,9 +4,9 @@ use std::{
     os::unix::net,
 };
 
-use e2e::{Storage, TempPath, new_local_event_loop, poll_once};
+use e2e::{Storage, TempPath, is_readable_now, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{
-    io::{AsyncReadExt, AsyncWrite},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::{UnixListener, UnixStream},
 };
 
@@ -125,5 +125,62 @@ fn a_new_stream_is_unaffected_by_a_dropped_one() {
     assert_eq!(
         event_loop.drain_events_without_blocking(),
         Ok(Poll::Ready(*b"hello"))
+    );
+}
+
+#[test]
+fn unread_data_does_not_keep_the_loop_readable() {
+    let path = TempPath::new("stream-unread");
+    let listener = net::UnixListener::bind(&path.0).unwrap();
+    let addr = path.addr().unwrap();
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
+        let mut hello = [0; 5];
+        stream.read_exact(&mut hello).await.unwrap();
+        ctx.dispatch(1).unwrap();
+        ctx.notified().await;
+        let mut more = [0; 4];
+        stream.read_exact(&mut more).await.unwrap();
+        (hello, more)
+    })
+    .unwrap();
+
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.write_all(b"hellomore").unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+    assert_eq!(event_loop.events().collect::<Vec<_>>(), [1]);
+    assert!(!is_readable_now(&event_loop));
+
+    event_loop.notify().unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready((*b"hello", *b"more")))
+    );
+}
+
+#[test]
+fn a_read_wakes_with_eof_when_the_peer_closes() {
+    let path = TempPath::new("stream-peer-closed");
+    let listener = net::UnixListener::bind(&path.0).unwrap();
+    let addr = path.addr().unwrap();
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
+        stream.read(&mut [0; 1]).await
+    })
+    .unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+
+    drop(listener.accept().unwrap());
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready(Ok(0)))
     );
 }
