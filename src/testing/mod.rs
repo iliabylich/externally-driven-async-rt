@@ -16,7 +16,7 @@ pub(crate) use self::{
     fd_testing_ext::FdTestingExt,
     fixed_future::FixedFuture,
     flag_on_drop::FlagOnDrop,
-    poll::{fake_instant, wake_expired_timers},
+    poll::fake_instant,
     sockets::plain_socketpair,
     tasks_testing_ext::TasksTestingExt,
     wakers::{counting_waker, flag_waker},
