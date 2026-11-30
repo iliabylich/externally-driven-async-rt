@@ -271,6 +271,3 @@ impl<
         self.ctx.selector.as_fd()
     }
 }
-
-#[cfg(test)]
-mod tests;

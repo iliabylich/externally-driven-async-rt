@@ -8,24 +8,8 @@ use core::{
 
 use std::panic::catch_unwind;
 
-use externally_driven_async_rt::{EventLoop, EventLoopError, LoopStorage};
-
-type Storage<'s> = LoopStorage<'s, (), 1, 1, 64, 256, 1, 1>;
-type Loop<'s> = EventLoop<'s, (), 1, 1, 64, 256, 1, 1>;
-type LoopContext<'s> = externally_driven_async_rt::Context<'s, (), 1, 1, 64, 256, 1, 1>;
-
-fn new_local_event_loop<'s, F, Fut>(
-    storage: &'s mut Storage<'s>,
-    f: F,
-) -> Result<Loop<'s>, EventLoopError>
-where
-    F: FnOnce(LoopContext<'s>) -> Fut,
-    Fut: Future<Output = ()> + 's,
-{
-    // SAFETY: every test in this file drops the loop before its storage, never leaks it, and lets
-    // no waker outlive the storage.
-    unsafe { EventLoop::new(storage, f) }
-}
+use e2e::{Storage, new_local_event_loop};
+use externally_driven_async_rt::EventLoopError;
 
 #[test]
 fn a_panicking_drain_poisons_the_loop() {
