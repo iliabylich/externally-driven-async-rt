@@ -64,9 +64,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }?;
     loop {
         poll(&mut [PollFd::new(&event_loop, PollFlags::IN)], None)?;
-        event_loop.drain_events_without_blocking()?;
+        let polled = event_loop.drain_events_without_blocking()?;
         for event in event_loop.events() {
             println!("{event}");
+        }
+        if polled.is_ready() {
+            return Ok(());
         }
     }
 }

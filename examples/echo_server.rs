@@ -10,7 +10,6 @@ use core::{net::SocketAddr, time::Duration};
 use std::os::fd::AsFd;
 
 use externally_driven_async_rt::{
-    EventLoopError,
     io::{AsyncRead, AsyncWriteExt, WriteAllError},
     net::{NetError, TcpListener},
 };
@@ -240,10 +239,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for event in event_loop.events() {
                 server.on_event(event);
             }
-            match result {
-                Ok(()) => {}
-                Err(EventLoopError::RootFinished) => return Ok(()),
-                Err(err) => return Err(err.into()),
+            if result?.is_ready() {
+                return Ok(());
             }
         }
 

@@ -1,4 +1,4 @@
-use core::{future::pending, time::Duration};
+use core::{future::pending, task::Poll, time::Duration};
 
 use crate::{
     EventLoop, LoopStorage,
@@ -15,7 +15,10 @@ fn idle_loop_is_not_readable_and_drains_to_nothing() {
     let mut storage = Storage::new();
     let mut event_loop = EventLoop::new_local(&mut storage, async |_| pending().await).unwrap();
     assert!(!event_loop.is_readable_now());
-    assert_eq!(event_loop.drain_events_without_blocking(), Ok(()));
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
     assert_yields!(event_loop.events(), []);
 }
 

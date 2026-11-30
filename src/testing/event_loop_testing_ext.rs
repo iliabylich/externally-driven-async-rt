@@ -1,3 +1,5 @@
+use core::task::Poll;
+
 use crate::{Context, EventLoop, EventLoopError, LoopStorage, testing::FdTestingExt};
 
 pub(crate) trait EventLoopTestingExt<
@@ -57,7 +59,7 @@ impl<
                     self.wait_readable_blocking(2000),
                     "the loop never became ready"
                 );
-                assert_eq!(self.drain_events_without_blocking(), Ok(()));
+                assert_eq!(self.drain_events_without_blocking(), Ok(Poll::Pending));
             }
         })
     }

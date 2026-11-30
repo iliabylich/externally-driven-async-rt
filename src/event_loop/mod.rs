@@ -49,15 +49,16 @@ impl<
     /// Creates an event loop and polls given future, along with every task it wakes, until no
     /// task is woken.
     ///
+    /// If the future finishes right away, the loop is finished from the start: every drain
+    /// returns `Ok(Poll::Ready(()))`.
+    ///
     /// The future must fit `ROOT_TASK_SIZE` bytes and be aligned to at most 16 bytes, otherwise
     /// the program doesn't compile.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    ///
-    /// 1. creating the epoll/kqueue instance failed, or it returned an error during initial poll
-    /// 2. given future completed during initial poll.
+    /// Returns an error if creating the epoll/kqueue instance failed, or it returned an error
+    /// during initial poll.
     ///
     /// # Safety
     ///
@@ -74,13 +75,14 @@ impl<
     {
         let selector = Selector::new()?;
         let ctx = storage.claim(selector);
-        let event_loop = Self {
+        let mut event_loop = Self {
             ctx,
             state: LoopState::Running,
         };
         ctx.storage.tasks.spawn_root(f(ctx));
         if ctx.storage.tasks.run_ready() == Ran::RootFinished {
-            return Err(EventLoopError::RootFinished);
+            event_loop.finish()?;
+            return Ok(event_loop);
         }
         event_loop.flush()?;
         Ok(event_loop)
@@ -93,14 +95,16 @@ impl<
     /// It keeps polling until no future is woken, so a future that wakes itself
     /// every time it's polled makes this method loop forever.
     ///
+    /// Returns `Poll::Ready(())` once the root future has finished, every later call returns it
+    /// too. Tasks are dropped when the root finishes.
+    ///
     /// # Errors
     ///
     /// Returns an error if:
     ///
     /// 1. epoll/kqueue returned an error
-    /// 2. root future completed
-    /// 3. a previous call panicked, the event loop is poisoned then
-    pub fn drain_events_without_blocking(&mut self) -> Result<(), EventLoopError> {
+    /// 2. a previous call panicked, the event loop is poisoned then
+    pub fn drain_events_without_blocking(&mut self) -> Result<Poll<()>, EventLoopError> {
         self.drain(Some(Duration::ZERO))
     }
 
@@ -120,32 +124,32 @@ impl<
     /// 1. epoll/kqueue returned an error
     /// 2. a previous call panicked, the event loop is poisoned then
     pub fn spin(&mut self) -> Result<(), EventLoopError> {
-        loop {
-            match self.drain(None) {
-                Ok(()) => {}
-                Err(EventLoopError::RootFinished) => return Ok(()),
-                Err(err) => return Err(err),
-            }
+        while self.drain(None)?.is_pending() {
             self.ctx.storage.events.clear();
         }
+        Ok(())
     }
 
-    fn drain(&mut self, timeout: Option<Duration>) -> Result<(), EventLoopError> {
+    fn drain(&mut self, timeout: Option<Duration>) -> Result<Poll<()>, EventLoopError> {
         match self.state {
             LoopState::Running => {}
-            LoopState::Finished => return Err(EventLoopError::RootFinished),
+            LoopState::Finished => return Ok(Poll::Ready(())),
             LoopState::Poisoned => return Err(EventLoopError::Poisoned),
         }
         self.state = LoopState::Poisoned;
         let polled = self.run_until_idle(timeout);
         self.state = LoopState::Running;
         if polled?.is_pending() {
-            return Ok(());
+            return Ok(Poll::Pending);
         }
+        self.finish()?;
+        Ok(Poll::Ready(()))
+    }
+
+    fn finish(&mut self) -> rustix::io::Result<()> {
         self.state = LoopState::Finished;
         self.ctx.storage.tasks.drop_all();
-        self.flush()?;
-        Err(EventLoopError::RootFinished)
+        self.flush()
     }
 
     fn run_until_idle(&self, mut timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {

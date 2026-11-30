@@ -9,7 +9,7 @@
 use core::{net::SocketAddr, time::Duration};
 
 use externally_driven_async_rt::{
-    EventLoopError, MaybeTimedOut,
+    MaybeTimedOut,
     io::{AsyncRead, AsyncWriteExt, WriteAllError},
     net::{NetError, TcpListener},
 };
@@ -240,10 +240,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(_) | Err(Errno::INTR) => {}
             Err(errno) => return Err(errno.to_string().into()),
         }
-        match event_loop.drain_events_without_blocking() {
-            Ok(()) => {}
-            Err(EventLoopError::RootFinished) => return Ok(()),
-            Err(err) => return Err(err.into()),
+        if event_loop.drain_events_without_blocking()?.is_ready() {
+            return Ok(());
         }
     }
 }

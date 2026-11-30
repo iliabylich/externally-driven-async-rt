@@ -1,9 +1,11 @@
+use core::task::Poll;
+
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fd::AsFd,
 };
 
-use crate::{EventLoop, EventLoopError, testing::FdTestingExt};
+use crate::{EventLoop, testing::FdTestingExt};
 
 pub(super) trait EventLoopExt {
     fn run_until_root_finishes(&mut self);
@@ -30,8 +32,8 @@ impl<
                 "the loop never became ready"
             );
             match self.drain_events_without_blocking() {
-                Ok(()) => {}
-                Err(EventLoopError::RootFinished) => return,
+                Ok(Poll::Pending) => {}
+                Ok(Poll::Ready(())) => return,
                 Err(err) => panic!("{err}"),
             }
         }
@@ -55,7 +57,7 @@ impl<
             if !fds[0].revents().is_empty() {
                 return;
             }
-            assert_eq!(self.drain_events_without_blocking(), Ok(()));
+            assert_eq!(self.drain_events_without_blocking(), Ok(Poll::Pending));
         }
     }
 

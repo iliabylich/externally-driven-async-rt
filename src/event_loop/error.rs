@@ -3,10 +3,6 @@
 pub enum EventLoopError {
     /// An epoll or kqueue call failed.
     Io(rustix::io::Errno),
-    /// The root future has finished, either in [`EventLoop::new`](crate::EventLoop::new) or in
-    /// [`EventLoop::drain_events_without_blocking`](crate::EventLoop::drain_events_without_blocking).
-    /// Every later drain returns it too.
-    RootFinished,
     /// [`EventLoop::drain_events_without_blocking`](crate::EventLoop::drain_events_without_blocking)
     /// panicked before, the [`EventLoop`](crate::EventLoop) may be in an inconsistent state, so it
     /// refuses to run. Its tasks are dropped once it's dropped.
@@ -17,7 +13,6 @@ impl core::fmt::Display for EventLoopError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Io(errno) => write!(f, "event loop IO error: {errno}"),
-            Self::RootFinished => f.write_str("the root future has finished"),
             Self::Poisoned => f.write_str("the event loop panicked before and is poisoned"),
         }
     }
@@ -51,7 +46,6 @@ mod tests {
         }
 
         for (error, expected) in [
-            (EventLoopError::RootFinished, "the root future has finished"),
             (
                 EventLoopError::Io(rustix::io::Errno::BADF),
                 "event loop IO error: ",

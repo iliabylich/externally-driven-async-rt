@@ -5,7 +5,7 @@ use core::{
     task::Poll,
 };
 
-use super::{EventLoop, EventLoopError};
+use super::EventLoop;
 
 use crate::{
     Context, LoopStorage, NotEnoughResources,
@@ -20,12 +20,19 @@ const ROOT_TASK_SIZE: usize = 128;
 type Storage<'s, E = u32> = LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, 1, 1>;
 
 #[test]
-fn root_finishing_during_new_is_an_error() {
+fn root_finishing_during_new_finishes_the_loop() {
     let mut storage = Storage::new();
-    let result = EventLoop::new_local(&mut storage, async |ctx| {
+    let mut event_loop = EventLoop::new_local(&mut storage, async |ctx| {
         ctx.dispatch(1).unwrap();
-    });
-    assert_eq!(result.err(), Some(EventLoopError::RootFinished));
+    })
+    .unwrap();
+    assert_yields!(event_loop.events(), [1]);
+    for _ in 0..2 {
+        assert_eq!(
+            event_loop.drain_events_without_blocking(),
+            Ok(Poll::Ready(()))
+        );
+    }
 }
 
 #[test]
@@ -55,12 +62,12 @@ fn root_finishing_inside_a_drain() {
     event_loop.notify().unwrap();
     assert_eq!(
         event_loop.drain_events_without_blocking(),
-        Err(EventLoopError::RootFinished)
+        Ok(Poll::Ready(()))
     );
     assert_yields!(event_loop.events(), [2, 3]);
     assert_eq!(
         event_loop.drain_events_without_blocking(),
-        Err(EventLoopError::RootFinished)
+        Ok(Poll::Ready(()))
     );
 }
 
@@ -76,7 +83,10 @@ fn root_progresses_across_drains() {
     .unwrap();
     for i in 0..3 {
         event_loop.notify().unwrap();
-        assert_eq!(event_loop.drain_events_without_blocking(), Ok(()));
+        assert_eq!(
+            event_loop.drain_events_without_blocking(),
+            Ok(Poll::Pending)
+        );
         assert_yields!(event_loop.events(), [i]);
     }
 }
@@ -97,11 +107,8 @@ fn two_loops_on_one_thread_are_independent() {
     .unwrap();
 
     first.notify().unwrap();
-    assert_eq!(second.drain_events_without_blocking(), Ok(()));
-    assert_eq!(
-        first.drain_events_without_blocking(),
-        Err(EventLoopError::RootFinished)
-    );
+    assert_eq!(second.drain_events_without_blocking(), Ok(Poll::Pending));
+    assert_eq!(first.drain_events_without_blocking(), Ok(Poll::Ready(())));
     assert_yields!(first.events(), [1]);
     assert_yields!(second.events(), []);
 }
@@ -159,7 +166,7 @@ fn tasks_are_dropped_when_the_root_finishes() {
     event_loop.notify().unwrap();
     assert_eq!(
         event_loop.drain_events_without_blocking(),
-        Err(EventLoopError::RootFinished)
+        Ok(Poll::Ready(()))
     );
     let [first, mut rest @ ..] = event_loop.run_until_events::<3>();
     assert_eq!(first, 1);
@@ -197,7 +204,7 @@ fn spawning_and_dispatching_from_drop_during_teardown() {
     event_loop.notify().unwrap();
     assert_eq!(
         event_loop.drain_events_without_blocking(),
-        Err(EventLoopError::RootFinished)
+        Ok(Poll::Ready(()))
     );
     assert_yields!(event_loop.events(), [1, 3]);
 }
