@@ -5,6 +5,7 @@ use core::{
 };
 use std::{
     io::{Read, Write},
+    sync::mpsc,
     thread,
 };
 
@@ -98,6 +99,29 @@ fn a_listener_accepts_a_client() {
     })
     .unwrap();
     assert_eq!(event_loop.spin(), Ok(*b"ping"));
+}
+
+#[test]
+fn accepting_a_client_that_already_disconnected_does_not_fail() {
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut listener = TcpListener::bind(&ctx, LOCALHOST).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (connected, both_connected) = mpsc::channel();
+        let clients = thread::spawn(move || {
+            drop(std::net::TcpStream::connect(addr)?);
+            let second = std::net::TcpStream::connect(addr)?;
+            connected.send(()).unwrap();
+            Ok::<_, std::io::Error>(second)
+        });
+        both_connected.recv().unwrap();
+        let accepted = listener.accept().await.map(|_| ());
+        (clients, accepted)
+    })
+    .unwrap();
+    let (clients, accepted) = event_loop.spin().unwrap();
+    assert_eq!(accepted, Ok(()));
+    clients.join().unwrap().unwrap();
 }
 
 #[test]

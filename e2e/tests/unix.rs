@@ -2,6 +2,7 @@ use core::pin::pin;
 use std::{
     io::{Read, Write},
     os::unix::net,
+    sync::mpsc,
     thread,
 };
 
@@ -169,6 +170,31 @@ fn a_listener_accepts_a_client_with_an_unnamed_address() {
     let (client, buf, unnamed) = event_loop.spin().unwrap();
     assert_eq!((buf, unnamed), (*b"ping", true));
     assert_eq!(client.join().unwrap().unwrap(), 0);
+}
+
+#[test]
+fn accepting_a_client_that_already_disconnected_does_not_fail() {
+    let path = TempPath::new("listener-disconnected");
+    let addr = path.addr().unwrap();
+    let client_path = path.0.clone();
+    let mut storage = Storage::new();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut listener = UnixListener::bind(&ctx, &addr).unwrap();
+        let (connected, both_connected) = mpsc::channel();
+        let clients = thread::spawn(move || {
+            drop(net::UnixStream::connect(&client_path)?);
+            let second = net::UnixStream::connect(&client_path)?;
+            connected.send(()).unwrap();
+            Ok::<_, std::io::Error>(second)
+        });
+        both_connected.recv().unwrap();
+        let accepted = listener.accept().await.map(|_| ());
+        (clients, accepted)
+    })
+    .unwrap();
+    let (clients, accepted) = event_loop.spin().unwrap();
+    assert_eq!(accepted, Ok(()));
+    clients.join().unwrap().unwrap();
 }
 
 #[test]

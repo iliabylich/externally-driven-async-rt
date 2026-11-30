@@ -175,16 +175,23 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
         &self,
         token: &mut WaitToken,
     ) -> Result<(Self, Option<SocketAddrAny>), NetError> {
-        let (fd, addr) = self
-            .retry(token, |fd| {
-                syscall_start!("accept", fd);
-                let result = rustix::net::acceptfrom(fd);
-                syscall_end!(result; result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()));
-                result
-            })
-            .await?;
-        let socket = Self::register(self.io_waiters, self.selector, fd, SocketType::STREAM)?;
-        Ok((socket, addr))
+        loop {
+            let (fd, addr) = self
+                .retry(token, |fd| {
+                    syscall_start!("accept", fd);
+                    let result = rustix::net::acceptfrom(fd);
+                    syscall_end!(result; result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()));
+                    result
+                })
+                .await?;
+            match Self::register(self.io_waiters, self.selector, fd, SocketType::STREAM) {
+                Ok(socket) => return Ok((socket, addr)),
+                // macOS refuses `SO_NOSIGPIPE` with `EINVAL` on a connection whose peer has
+                // already closed it. There's nothing to hand out, so accept the next one.
+                Err(NetError::Os(Errno::INVAL)) => {}
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     pub(super) fn send<'a>(
