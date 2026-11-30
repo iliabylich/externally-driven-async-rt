@@ -1,4 +1,5 @@
 use super::AsyncWrite;
+use crate::errors::WriteError;
 
 /// Writes frames of exactly `N` bytes to an [`AsyncWrite`].
 ///
@@ -37,7 +38,7 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn write_frame(&mut self, frame: &[u8; N]) -> Result<(), FrameWriterError<W::Error>> {
+    pub async fn write_frame(&mut self, frame: &[u8; N]) -> Result<(), WriteError<W::Error>> {
         self.flush().await?;
         self.buf = *frame;
         self.written = 0;
@@ -53,15 +54,15 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn flush(&mut self) -> Result<(), FrameWriterError<W::Error>> {
+    pub async fn flush(&mut self) -> Result<(), WriteError<W::Error>> {
         while self.written < N {
             let Some(rest) = self.buf.get(self.written..) else {
                 unreachable!("written is below N");
             };
             let len = match self.inner.write(rest).await {
-                Ok(0) => return Err(FrameWriterError::WriteZero),
+                Ok(0) => return Err(WriteError::WriteZero),
                 Ok(len) => len,
-                Err(err) => return Err(FrameWriterError::Io(err)),
+                Err(err) => return Err(WriteError::Io(err)),
             };
             let Some(written) = self
                 .written
@@ -72,26 +73,6 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
             };
             self.written = written;
         }
-        self.inner.flush().await.map_err(FrameWriterError::Io)
+        self.inner.flush().await.map_err(WriteError::Io)
     }
 }
-
-/// An error returned from [`FrameWriter::write_frame`] and [`FrameWriter::flush`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameWriterError<E> {
-    /// Writing failed.
-    Io(E),
-    /// The stream accepted zero bytes.
-    WriteZero,
-}
-
-impl<E: core::fmt::Display> core::fmt::Display for FrameWriterError<E> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Io(err) => write!(f, "write failed: {err}"),
-            Self::WriteZero => f.write_str("stream accepted zero bytes"),
-        }
-    }
-}
-
-impl<E: core::error::Error> core::error::Error for FrameWriterError<E> {}

@@ -10,7 +10,7 @@ use core::{net::SocketAddr, time::Duration};
 
 use externally_driven_async_rt::{
     MaybeTimedOut,
-    io::{AsyncRead, AsyncWriteExt, WriteAllError},
+    io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
 
@@ -211,8 +211,8 @@ async fn exchange(
     };
     match stream.write_all(&buf[..end]).await {
         Ok(()) => {}
-        Err(WriteAllError::Io(errno)) => return Err(errno),
-        Err(WriteAllError::WriteZero) => return Ok(Exchange::Closed),
+        Err(WriteError::Io(errno)) => return Err(errno),
+        Err(WriteError::WriteZero) => return Ok(Exchange::Closed),
     }
     buf.copy_within(end..*len, 0);
     *len -= end;

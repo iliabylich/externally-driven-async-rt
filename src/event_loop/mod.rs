@@ -1,14 +1,11 @@
-mod error;
-
 use core::{mem, task::Poll, time::Duration};
 
 use rustix::fd::{AsFd, BorrowedFd};
 
-pub use self::error::EventLoopError;
-
 use crate::{
     context::Context,
     data::type_erased_inline_future::OutputKey,
+    errors::EventLoopError,
     selector::{EVENTS_PER_CALL, Selector, SelectorEvent},
     storage::LoopStorage,
     tasks::Ran,

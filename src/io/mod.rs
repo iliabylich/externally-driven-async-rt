@@ -8,14 +8,11 @@ mod io_waiter;
 mod io_waiters;
 
 pub use self::{
-    async_read::AsyncRead,
-    async_read_ext::{AsyncReadExt, ReadExactError},
-    async_write::AsyncWrite,
-    async_write_ext::{AsyncWriteExt, WriteAllError},
-    frame_reader::{FrameReader, FrameReaderError},
-    frame_writer::{FrameWriter, FrameWriterError},
+    async_read::AsyncRead, async_read_ext::AsyncReadExt, async_write::AsyncWrite,
+    async_write_ext::AsyncWriteExt, frame_reader::FrameReader, frame_writer::FrameWriter,
 };
 pub(crate) use self::{
     io_waiter::{IoWaiter, WaitToken},
     io_waiters::IoWaiters,
 };
+pub use crate::errors::{ReadError, WriteError};

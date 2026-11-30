@@ -14,12 +14,12 @@
 mod context;
 mod conversions;
 mod data;
+mod errors;
 mod event_loop;
 /// IO traits, implemented by streams from [`net`].
 pub mod io;
 /// A module that implements TCP/UDP/Unix sockets.
 pub mod net;
-mod not_enough_resources;
 mod notify;
 mod select;
 mod selector;
@@ -33,10 +33,10 @@ mod time;
 mod waker_slot;
 
 pub use context::Context;
-pub use event_loop::{EventLoop, EventLoopError};
-pub use not_enough_resources::NotEnoughResources;
+pub use errors::{EventLoopError, NotEnoughResources, SlotWaiterTakenError};
+pub use event_loop::EventLoop;
 pub use notify::Notified;
 pub use select::{Either2, Either3, select2, select3};
 pub use storage::LoopStorage;
-pub use tasks::{JoinHandle, Reserve, SlotWaiterTakenError, TaskReservation};
+pub use tasks::{JoinHandle, Reserve, TaskReservation};
 pub use time::{MaybeTimedOut, Sleep, Timeout};

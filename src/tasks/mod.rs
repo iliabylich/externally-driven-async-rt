@@ -1,5 +1,4 @@
 mod pool_task;
-mod slot_waiter_taken_error;
 mod task_entry;
 mod task_reservation;
 
@@ -8,11 +7,11 @@ use core::{
     task::{self, Poll, ready},
 };
 
+pub use self::task_reservation::TaskReservation;
 use self::{
     pool_task::{PoolTask, Slot, TaskId},
     task_entry::TaskEntry,
 };
-pub use self::{slot_waiter_taken_error::SlotWaiterTakenError, task_reservation::TaskReservation};
 use crate::{
     Context, NotEnoughResources,
     data::{
@@ -20,6 +19,7 @@ use crate::{
         type_erased_inline_future::OutputKey,
         wake_queue::{WakeQueue, Woken},
     },
+    errors::SlotWaiterTakenError,
     waker_slot::WakerSlot,
 };
 

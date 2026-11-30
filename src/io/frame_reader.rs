@@ -1,4 +1,5 @@
 use super::AsyncRead;
+use crate::errors::ReadError;
 
 /// Reads frames of exactly `N` bytes from an [`AsyncRead`].
 ///
@@ -35,16 +36,16 @@ impl<R: AsyncRead, const N: usize> FrameReader<R, N> {
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn read_frame(&mut self) -> Result<Option<[u8; N]>, FrameReaderError<R::Error>> {
+    pub async fn read_frame(&mut self) -> Result<Option<[u8; N]>, ReadError<R::Error>> {
         while self.filled < N {
             let Some(rest) = self.buf.get_mut(self.filled..) else {
                 unreachable!("filled is below N");
             };
             let len = match self.inner.read(rest).await {
                 Ok(0) if self.filled == 0 => return Ok(None),
-                Ok(0) => return Err(FrameReaderError::UnexpectedEof),
+                Ok(0) => return Err(ReadError::UnexpectedEof),
                 Ok(len) => len,
-                Err(err) => return Err(FrameReaderError::Io(err)),
+                Err(err) => return Err(ReadError::Io(err)),
             };
             let Some(filled) = self.filled.checked_add(len).filter(|&filled| filled <= N) else {
                 unreachable!("read() reported more read bytes than the buffer has");
@@ -62,23 +63,3 @@ impl<R, const N: usize> FrameReader<R, N> {
         &mut self.inner
     }
 }
-
-/// An error returned from [`FrameReader::read_frame`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameReaderError<E> {
-    /// Reading failed.
-    Io(E),
-    /// The stream was closed in the middle of the frame.
-    UnexpectedEof,
-}
-
-impl<E: core::fmt::Display> core::fmt::Display for FrameReaderError<E> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Io(err) => write!(f, "read failed: {err}"),
-            Self::UnexpectedEof => f.write_str("stream closed in the middle of the frame"),
-        }
-    }
-}
-
-impl<E: core::error::Error> core::error::Error for FrameReaderError<E> {}

@@ -10,7 +10,7 @@ use core::{net::SocketAddr, time::Duration};
 use std::os::fd::AsFd;
 
 use externally_driven_async_rt::{
-    io::{AsyncRead, AsyncWriteExt, WriteAllError},
+    io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
 
@@ -163,8 +163,8 @@ async fn echo(
         }
         match stream.write_all(&buf[..len]).await {
             Ok(()) => {}
-            Err(WriteAllError::Io(errno)) => return Err(errno),
-            Err(WriteAllError::WriteZero) => return Ok(()),
+            Err(WriteError::Io(errno)) => return Err(errno),
+            Err(WriteError::WriteZero) => return Ok(()),
         }
         ctx.dispatch(Event::Echoed { peer, len }).unwrap();
     }

@@ -6,8 +6,8 @@ use core::{
 };
 
 use externally_driven_async_rt::io::{
-    AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, FrameReader, FrameReaderError, FrameWriter,
-    FrameWriterError, ReadExactError, WriteAllError,
+    AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, FrameReader, FrameWriter, ReadError,
+    WriteError,
 };
 use rustix::io::Errno;
 
@@ -201,14 +201,11 @@ fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
     pin!(future).poll(&mut Context::from_waker(Waker::noop()))
 }
 
-fn read_exact(
-    reader: &mut ScriptedReader,
-    buf: &mut [u8],
-) -> Poll<Result<(), ReadExactError<Errno>>> {
+fn read_exact(reader: &mut ScriptedReader, buf: &mut [u8]) -> Poll<Result<(), ReadError<Errno>>> {
     poll_once(reader.read_exact(buf))
 }
 
-fn write_all(writer: &mut ScriptedWriter, buf: &[u8]) -> Poll<Result<(), WriteAllError<Errno>>> {
+fn write_all(writer: &mut ScriptedWriter, buf: &[u8]) -> Poll<Result<(), WriteError<Errno>>> {
     poll_once(writer.write_all(buf))
 }
 
@@ -235,7 +232,7 @@ fn read_exact_fails_when_the_stream_ends_early() {
     let mut buf = [0; 5];
     assert_eq!(
         read_exact(&mut reader, &mut buf),
-        Poll::Ready(Err(ReadExactError::UnexpectedEof))
+        Poll::Ready(Err(ReadError::UnexpectedEof))
     );
     assert_eq!(&buf[..3], b"hel");
     assert_eq!(reader.calls, 3);
@@ -247,7 +244,7 @@ fn read_exact_returns_syscall_errors() {
     let mut buf = [0; 5];
     assert_eq!(
         read_exact(&mut reader, &mut buf),
-        Poll::Ready(Err(ReadExactError::Io(Errno::CONNRESET)))
+        Poll::Ready(Err(ReadError::Io(Errno::CONNRESET)))
     );
     assert_eq!(reader.calls, 1);
 }
@@ -287,7 +284,7 @@ fn write_all_fails_when_zero_bytes_are_accepted() {
     let mut writer = ScriptedWriter::new(0, None);
     assert_eq!(
         write_all(&mut writer, b"hello"),
-        Poll::Ready(Err(WriteAllError::WriteZero))
+        Poll::Ready(Err(WriteError::WriteZero))
     );
     assert_eq!(writer.calls, 1);
 }
@@ -297,7 +294,7 @@ fn write_all_returns_syscall_errors() {
     let mut writer = ScriptedWriter::new(3, Some(Errno::PIPE));
     assert_eq!(
         write_all(&mut writer, b"hello"),
-        Poll::Ready(Err(WriteAllError::Io(Errno::PIPE)))
+        Poll::Ready(Err(WriteError::Io(Errno::PIPE)))
     );
     assert_eq!(writer.calls, 1);
 }
@@ -372,7 +369,7 @@ fn frame_reader_fails_when_the_stream_ends_in_the_middle_of_a_frame() {
 
     assert_eq!(
         poll_once(reader.read_frame()),
-        Poll::Ready(Err(FrameReaderError::UnexpectedEof))
+        Poll::Ready(Err(ReadError::UnexpectedEof))
     );
 }
 
@@ -385,7 +382,7 @@ fn frame_reader_returns_syscall_errors() {
 
     assert_eq!(
         poll_once(reader.read_frame()),
-        Poll::Ready(Err(FrameReaderError::Io(Errno::CONNRESET)))
+        Poll::Ready(Err(ReadError::Io(Errno::CONNRESET)))
     );
 }
 
@@ -429,7 +426,7 @@ fn frame_writer_fails_when_zero_bytes_are_accepted() {
     assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
     assert_eq!(
         poll_once(writer.flush()),
-        Poll::Ready(Err(FrameWriterError::WriteZero))
+        Poll::Ready(Err(WriteError::WriteZero))
     );
 }
 
@@ -441,6 +438,6 @@ fn frame_writer_returns_syscall_errors() {
     assert_eq!(poll_once(writer.write_frame(b"hello")), Poll::Ready(Ok(())));
     assert_eq!(
         poll_once(writer.flush()),
-        Poll::Ready(Err(FrameWriterError::Io(Errno::PIPE)))
+        Poll::Ready(Err(WriteError::Io(Errno::PIPE)))
     );
 }
