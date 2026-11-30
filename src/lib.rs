@@ -25,8 +25,6 @@ mod selector;
 mod storage;
 mod strace;
 mod tasks;
-#[cfg(test)]
-mod testing;
 mod time;
 mod waker_slot;
 

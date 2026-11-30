@@ -90,4 +90,29 @@ impl<const N: usize> Queue<N> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::{Popped, Queue};
+
+    #[test]
+    fn test_full() {
+        let queue = Queue::<3>::new();
+        assert_eq!(queue.pop(), None);
+
+        queue.push(2);
+        queue.push(0);
+        queue.push_extra();
+        queue.push(2);
+        queue.push_extra();
+        assert_eq!(queue.pop(), Some(Popped::Slot(2)));
+
+        queue.push(2);
+        assert_eq!(queue.pop(), Some(Popped::Slot(0)));
+        assert_eq!(queue.pop(), Some(Popped::Extra));
+        assert_eq!(queue.pop(), Some(Popped::Slot(2)));
+        assert_eq!(queue.pop(), None);
+
+        queue.push(1);
+        assert_eq!(queue.pop(), Some(Popped::Slot(1)));
+        assert_eq!(queue.pop(), None);
+    }
+}

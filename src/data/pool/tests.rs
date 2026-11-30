@@ -1,5 +1,4 @@
 use super::{ObjectPool, VersionedIndex};
-use crate::testing::assert_yields;
 use core::cell::Cell;
 
 fn alloc<T, const N: usize>(
@@ -74,10 +73,10 @@ fn iter_yields_only_occupied_slots() {
     let b = alloc(pool, 2).unwrap();
     let c = alloc(pool, 3).unwrap();
     pool.free(b);
-    assert_yields!(
-        pool.iter().map(|(index, value)| (index, value.get())),
-        [(c, 3), (a, 1)],
-    );
+    let mut occupied = pool.iter().map(|(index, value)| (index, value.get()));
+    assert_eq!(occupied.next(), Some((c, 3)));
+    assert_eq!(occupied.next(), Some((a, 1)));
+    assert_eq!(occupied.next(), None);
 }
 
 #[test]
@@ -86,12 +85,15 @@ fn freeing_the_yielded_slot_while_iterating() {
     for value in 0..3 {
         let _ = alloc(pool, value).unwrap();
     }
-    let freed = pool.iter().map(|(index, value)| {
+    let mut freed = pool.iter().map(|(index, value)| {
         let value = value.get();
         pool.free(index);
         value
     });
-    assert_yields!(freed, [2, 1, 0]);
+    assert_eq!(freed.next(), Some(2));
+    assert_eq!(freed.next(), Some(1));
+    assert_eq!(freed.next(), Some(0));
+    assert_eq!(freed.next(), None);
     assert!(pool.iter().next().is_none());
 }
 

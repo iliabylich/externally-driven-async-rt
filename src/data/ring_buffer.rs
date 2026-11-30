@@ -32,7 +32,7 @@ impl<T, const N: usize> RingBuffer<T, N> {
         Ok(())
     }
 
-    pub(crate) fn pop(&self) -> Option<T> {
+    fn pop(&self) -> Option<T> {
         let head = self.head.get();
         let value = self.slot(head).take();
         if value.is_some() {
@@ -63,4 +63,31 @@ impl<T, const N: usize> RingBuffer<T, N> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::RingBuffer;
+
+    #[test]
+    fn test_full() {
+        let buffer = RingBuffer::<u32, 3>::new();
+        assert_eq!(buffer.pop(), None);
+
+        assert_eq!(buffer.push(1), Ok(()));
+        assert_eq!(buffer.push(2), Ok(()));
+        assert_eq!(buffer.push(3), Ok(()));
+        assert_eq!(buffer.push(4), Err(4));
+
+        assert_eq!(buffer.pop(), Some(1));
+        assert_eq!(buffer.push(4), Ok(()));
+
+        let mut removed = buffer.iter_removing();
+        assert_eq!(removed.next(), Some(2));
+        assert_eq!(removed.next(), Some(3));
+        assert_eq!(removed.next(), Some(4));
+        assert_eq!(removed.next(), None);
+
+        assert_eq!(buffer.push(5), Ok(()));
+        assert_eq!(buffer.push(6), Ok(()));
+        buffer.clear();
+        assert_eq!(buffer.pop(), None);
+    }
+}

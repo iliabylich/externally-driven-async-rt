@@ -128,4 +128,74 @@ fn hash(key: RawFd) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::FdTree;
+
+    #[test]
+    fn full_test() {
+        let tree = &FdTree::<5>::new();
+        let keys = [3, 4, 5, 6, 7, 8];
+        assert_eq!(keys.map(|key| tree.find(key)), [None; 6]);
+
+        tree.insert(3, 0);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [Some(0), None, None, None, None, None]
+        );
+        tree.insert(4, 1);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [Some(0), Some(1), None, None, None, None]
+        );
+        tree.insert(5, 2);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [Some(0), Some(1), Some(2), None, None, None]
+        );
+        tree.insert(6, 3);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [Some(0), Some(1), Some(2), Some(3), None, None]
+        );
+        tree.insert(7, 4);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [Some(0), Some(1), Some(2), Some(3), Some(4), None]
+        );
+
+        assert_eq!(tree.remove(3), 0);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, Some(1), Some(2), Some(3), Some(4), None]
+        );
+
+        tree.insert(8, 0);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, Some(1), Some(2), Some(3), Some(4), Some(0)]
+        );
+
+        assert_eq!(tree.remove(4), 1);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, None, Some(2), Some(3), Some(4), Some(0)]
+        );
+        assert_eq!(tree.remove(5), 2);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, None, None, Some(3), Some(4), Some(0)]
+        );
+        assert_eq!(tree.remove(6), 3);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, None, None, None, Some(4), Some(0)]
+        );
+        assert_eq!(tree.remove(7), 4);
+        assert_eq!(
+            keys.map(|key| tree.find(key)),
+            [None, None, None, None, None, Some(0)]
+        );
+        assert_eq!(tree.remove(8), 0);
+        assert_eq!(keys.map(|key| tree.find(key)), [None; 6]);
+    }
+}

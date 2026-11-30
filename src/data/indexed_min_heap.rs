@@ -134,4 +134,51 @@ impl<K: Ord + Copy, const N: usize> IndexedMinHeap<K, N> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::IndexedMinHeap;
+
+    #[test]
+    fn full_test() {
+        let heap = IndexedMinHeap::<u32, 7>::new();
+        assert_eq!(heap.peek(), None);
+        assert!(!heap.contains(0));
+
+        heap.insert(0, 70);
+        assert_eq!(heap.peek(), Some((0, 70)));
+        heap.insert(1, 60);
+        assert_eq!(heap.peek(), Some((1, 60)));
+        heap.insert(2, 50);
+        assert_eq!(heap.peek(), Some((2, 50)));
+        heap.insert(3, 40);
+        assert_eq!(heap.peek(), Some((3, 40)));
+        heap.insert(4, 30);
+        assert_eq!(heap.peek(), Some((4, 30)));
+        heap.insert(5, 20);
+        assert_eq!(heap.peek(), Some((5, 20)));
+        heap.insert(6, 10);
+        assert_eq!(heap.peek(), Some((6, 10)));
+
+        heap.remove(3);
+        assert!(!heap.contains(3));
+        assert_eq!(heap.peek(), Some((6, 10)));
+
+        heap.insert(3, 5);
+        assert!(heap.contains(3));
+        assert_eq!(heap.peek(), Some((3, 5)));
+
+        heap.remove(3);
+        assert_eq!(heap.peek(), Some((6, 10)));
+        heap.remove(6);
+        assert_eq!(heap.peek(), Some((5, 20)));
+        heap.remove(5);
+        assert_eq!(heap.peek(), Some((4, 30)));
+        heap.remove(4);
+        assert_eq!(heap.peek(), Some((2, 50)));
+        heap.remove(2);
+        assert_eq!(heap.peek(), Some((1, 60)));
+        heap.remove(1);
+        assert_eq!(heap.peek(), Some((0, 70)));
+        heap.remove(0);
+        assert_eq!(heap.peek(), None);
+    }
+}

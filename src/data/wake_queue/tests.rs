@@ -1,5 +1,4 @@
 use super::{WakeQueue, Woken};
-use crate::testing::assert_yields;
 
 #[test]
 fn waking_pushes_the_slot() {
@@ -7,11 +6,13 @@ fn waking_pushes_the_slot() {
     q.claim();
     let waker = q.waker(1);
     waker.wake_by_ref();
-    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
+    assert_eq!(q.pop(), Some(Woken::Task(1)));
+    assert_eq!(q.pop(), None);
     let clone = waker.clone();
     drop(waker);
     clone.wake();
-    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(1)]);
+    assert_eq!(q.pop(), Some(Woken::Task(1)));
+    assert_eq!(q.pop(), None);
 }
 
 #[test]
@@ -22,7 +23,8 @@ fn duplicate_wakes_queue_the_slot_once() {
     waker.wake_by_ref();
     waker.wake_by_ref();
     waker.wake();
-    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
+    assert_eq!(q.pop(), Some(Woken::Task(0)));
+    assert_eq!(q.pop(), None);
 }
 
 #[test]
@@ -34,7 +36,8 @@ fn waking_after_the_queue_was_mutated() {
     waker.wake_by_ref();
     assert_eq!(q.pop(), Some(Woken::Task(1)));
     waker.wake();
-    assert_yields!(core::iter::from_fn(|| q.pop()), [Woken::Task(0)]);
+    assert_eq!(q.pop(), Some(Woken::Task(0)));
+    assert_eq!(q.pop(), None);
 }
 
 #[test]
@@ -58,8 +61,8 @@ fn waking_the_root_queues_it_in_order() {
     let clone = root.clone();
     drop(root);
     clone.wake();
-    assert_yields!(
-        core::iter::from_fn(|| q.pop()),
-        [Woken::Task(1), Woken::Root, Woken::Task(0)]
-    );
+    assert_eq!(q.pop(), Some(Woken::Task(1)));
+    assert_eq!(q.pop(), Some(Woken::Root));
+    assert_eq!(q.pop(), Some(Woken::Task(0)));
+    assert_eq!(q.pop(), None);
 }
