@@ -2,8 +2,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::arithmetic_side_effects,
-    clippy::as_conversions,
-    clippy::indexing_slicing
+    clippy::as_conversions
 )]
 
 use core::{net::SocketAddr, time::Duration};

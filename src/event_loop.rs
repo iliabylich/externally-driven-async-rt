@@ -24,7 +24,7 @@ pub struct EventLoop<
     const FDS: usize,
     R = (),
 > {
-    pub(crate) ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
     root: OutputKey<'s, 's, ROOT_TASK_SIZE, R>,
     state: LoopState<R>,
 }

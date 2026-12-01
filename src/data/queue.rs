@@ -39,18 +39,11 @@ impl<const N: usize> Queue<N> {
         }
     }
 
-    fn indexed_link(&self, idx: u32) -> &Cell<LinkState> {
-        let Some(link) = self.links.get(u32_to_usize(idx)) else {
-            unreachable!("slot {idx} is out of bounds");
-        };
-        link
-    }
-
-    fn link(&self, idx: u32) -> &Cell<LinkState> {
+    const fn link(&self, idx: u32) -> &Cell<LinkState> {
         if idx == Self::EXTRA {
             return &self.extra;
         }
-        self.indexed_link(idx)
+        &self.links[u32_to_usize(idx)]
     }
 
     fn enqueue(&self, idx: u32, link: &Cell<LinkState>) {
@@ -66,7 +59,7 @@ impl<const N: usize> Queue<N> {
     }
 
     pub(crate) fn push(&self, idx: u32) {
-        self.enqueue(idx, self.indexed_link(idx));
+        self.enqueue(idx, &self.links[u32_to_usize(idx)]);
     }
 
     pub(crate) fn push_extra(&self) {

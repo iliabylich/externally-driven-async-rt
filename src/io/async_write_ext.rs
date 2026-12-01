@@ -25,10 +25,7 @@ pub trait AsyncWriteExt: AsyncWrite {
                     Ok(len) => len,
                     Err(err) => return Err(WriteError::Io(err)),
                 };
-                let Some(rest) = buf.get(len..) else {
-                    unreachable!("write() reported {len} written bytes out of {}", buf.len());
-                };
-                buf = rest;
+                buf = &buf[len..];
             }
             Ok(())
         }

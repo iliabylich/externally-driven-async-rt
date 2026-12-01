@@ -20,42 +20,21 @@ impl<K: Ord + Copy, const N: usize> IndexedMinHeap<K, N> {
         }
     }
 
-    fn heap_idx(&self, pos: usize) -> &Cell<u32> {
-        let Some(idx) = self.heap.get(pos) else {
-            unreachable!("heap position {pos} is out of bounds");
-        };
-        idx
-    }
-
-    fn idx_at(&self, pos: usize) -> u32 {
-        self.heap_idx(pos).get()
-    }
-
-    fn key(&self, idx: u32) -> &Cell<Option<K>> {
-        let Some(key) = self.keys.get(u32_to_usize(idx)) else {
-            unreachable!("slot {idx} is out of bounds");
-        };
-        key
-    }
-
-    fn position(&self, idx: u32) -> &Cell<usize> {
-        let Some(position) = self.positions.get(u32_to_usize(idx)) else {
-            unreachable!("slot {idx} is out of bounds");
-        };
-        position
+    const fn idx_at(&self, pos: usize) -> u32 {
+        self.heap[pos].get()
     }
 
     fn key_at(&self, pos: usize) -> K {
         let idx = self.idx_at(pos);
-        let Some(key) = self.key(idx).get() else {
+        let Some(key) = self.keys[u32_to_usize(idx)].get() else {
             unreachable!("slot {idx} at heap position {pos} has no key");
         };
         key
     }
 
     fn place(&self, pos: usize, idx: u32) {
-        self.heap_idx(pos).set(idx);
-        self.position(idx).set(pos);
+        self.heap[pos].set(idx);
+        self.positions[u32_to_usize(idx)].set(pos);
     }
 
     fn swap(&self, a: usize, b: usize) {
@@ -96,12 +75,12 @@ impl<K: Ord + Copy, const N: usize> IndexedMinHeap<K, N> {
         }
     }
 
-    pub(crate) fn contains(&self, idx: u32) -> bool {
-        self.key(idx).get().is_some()
+    pub(crate) const fn contains(&self, idx: u32) -> bool {
+        self.keys[u32_to_usize(idx)].get().is_some()
     }
 
     pub(crate) fn insert(&self, idx: u32, key: K) {
-        if self.key(idx).replace(Some(key)).is_some() {
+        if self.keys[u32_to_usize(idx)].replace(Some(key)).is_some() {
             unreachable!("slot {idx} is already in the heap");
         }
         let pos = self.len.get();
@@ -111,14 +90,14 @@ impl<K: Ord + Copy, const N: usize> IndexedMinHeap<K, N> {
     }
 
     pub(crate) fn remove(&self, idx: u32) {
-        if self.key(idx).get().is_none() {
+        if self.keys[u32_to_usize(idx)].get().is_none() {
             unreachable!("slot {idx} is not in the heap");
         }
-        let pos = self.position(idx).get();
+        let pos = self.positions[u32_to_usize(idx)].get();
         let last = self.len.get().wrapping_sub(1);
         self.swap(pos, last);
         self.len.set(last);
-        self.key(idx).set(None);
+        self.keys[u32_to_usize(idx)].set(None);
         if pos < last {
             self.sift_down(pos);
             self.sift_up(pos);

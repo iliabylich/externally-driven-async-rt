@@ -47,7 +47,7 @@ impl<const N: usize> FdTree<N> {
         if link.get().is_some() {
             unreachable!("key {key} is already in the tree");
         }
-        let node = self.node(idx);
+        let node = &self.nodes[u32_to_usize(idx)];
         if node.key.get().is_some() {
             unreachable!("{idx} is free but still has a key");
         }
@@ -64,7 +64,7 @@ impl<const N: usize> FdTree<N> {
         let Some(idx) = link.get() else {
             unreachable!("removing a key that is not in the tree")
         };
-        let node = self.node(idx);
+        let node = &self.nodes[u32_to_usize(idx)];
         let replacement = self.left_most_set_leaf(idx);
         node.key.set(None);
         let Some((replacement_parent_slot, replacement_idx)) = replacement else {
@@ -72,7 +72,7 @@ impl<const N: usize> FdTree<N> {
             return idx;
         };
         replacement_parent_slot.set(None);
-        let replacement_children = &self.node(replacement_idx).children;
+        let replacement_children = &self.nodes[u32_to_usize(replacement_idx)].children;
         for (node_child, replacement_child) in node.children.iter().zip(replacement_children) {
             replacement_child.set(node_child.take());
         }
@@ -80,16 +80,9 @@ impl<const N: usize> FdTree<N> {
         idx
     }
 
-    fn node(&self, idx: u32) -> &Node {
-        let Some(node) = self.nodes.get(u32_to_usize(idx)) else {
-            unreachable!("node {idx} is out of bounds")
-        };
-        node
-    }
-
     fn left_most_set_leaf(&self, idx: u32) -> Option<(&Cell<Option<u32>>, u32)> {
-        let mut cursor = self.node(idx).first_assigned_child()?;
-        while let Some(next) = self.node(cursor.1).first_assigned_child() {
+        let mut cursor = self.nodes[u32_to_usize(idx)].first_assigned_child()?;
+        while let Some(next) = self.nodes[u32_to_usize(cursor.1)].first_assigned_child() {
             cursor = next;
         }
         Some(cursor)
@@ -99,7 +92,7 @@ impl<const N: usize> FdTree<N> {
         let mut hash = hash(key_to_find);
         let mut link = &self.root;
         while let Some(idx) = link.get() {
-            let node = self.node(idx);
+            let node = &self.nodes[u32_to_usize(idx)];
             let Some(key) = node.key.get() else {
                 unreachable!("a linked node has no key")
             };

@@ -38,10 +38,7 @@ impl<R: AsyncRead, const N: usize> FrameReader<R, N> {
     /// This method is cancel safe.
     pub async fn read_frame(&mut self) -> Result<Option<[u8; N]>, ReadError<R::Error>> {
         while self.filled < N {
-            let Some(rest) = self.buf.get_mut(self.filled..) else {
-                unreachable!("filled is below N");
-            };
-            let len = match self.inner.read(rest).await {
+            let len = match self.inner.read(&mut self.buf[self.filled..]).await {
                 Ok(0) if self.filled == 0 => return Ok(None),
                 Ok(0) => return Err(ReadError::UnexpectedEof),
                 Ok(len) => len,

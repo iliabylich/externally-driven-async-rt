@@ -21,7 +21,7 @@ impl<T, const N: usize> RingBuffer<T, N> {
 
     pub(crate) fn push(&self, value: T) -> Result<(), T> {
         let tail = self.tail.get();
-        let slot = self.slot(tail);
+        let slot = &self.slots[tail];
         let previous = slot.take();
         if previous.is_some() {
             slot.set(previous);
@@ -34,7 +34,7 @@ impl<T, const N: usize> RingBuffer<T, N> {
 
     fn pop(&self) -> Option<T> {
         let head = self.head.get();
-        let value = self.slot(head).take();
+        let value = self.slots[head].take();
         if value.is_some() {
             self.head.set(Self::next(head));
         }
@@ -43,13 +43,6 @@ impl<T, const N: usize> RingBuffer<T, N> {
 
     pub(crate) fn clear(&self) {
         while self.pop().is_some() {}
-    }
-
-    fn slot(&self, index: usize) -> &Cell<Option<T>> {
-        let Some(slot) = self.slots.get(index) else {
-            unreachable!("ring buffer indices stay below the capacity");
-        };
-        slot
     }
 
     const fn next(index: usize) -> usize {

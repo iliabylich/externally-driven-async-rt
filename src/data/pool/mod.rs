@@ -29,28 +29,24 @@ impl<T, const N: usize> ObjectPool<T, N> {
         }
     }
 
-    fn slot_at(&self, idx: u32) -> Option<SlotView<'_, T>> {
+    const fn slot_at(&self, idx: u32) -> SlotView<'_, T> {
         let index = u32_to_usize(idx);
-        let slot = self.slots.get(index)?;
-        let value = self.values.get(index)?;
-        Some(SlotView { idx, slot, value })
+        SlotView {
+            idx,
+            slot: &self.slots[index],
+            value: &self.values[index],
+        }
     }
 
     fn free_slot_at(&self, idx: u32) -> FreeSlotView<'_, T> {
-        let Some(slot) = self.slot_at(idx) else {
-            unreachable!("the free list points outside the pool")
-        };
-        let Some(free) = slot.free() else {
+        let Some(free) = self.slot_at(idx).free() else {
             unreachable!("the free list points at an used slot")
         };
         free
     }
 
     fn used_slot_at(&self, idx: u32) -> UsedSlotView<'_, T> {
-        let Some(slot) = self.slot_at(idx) else {
-            unreachable!("the used list points outside the pool")
-        };
-        let Some(used) = slot.used() else {
+        let Some(used) = self.slot_at(idx).used() else {
             unreachable!("the used list points at a vacant slot")
         };
         used
@@ -110,14 +106,12 @@ impl<T, const N: usize> ObjectPool<T, N> {
         self.free_head.set(Some(free.idx));
     }
 
-    pub(crate) fn get(&self, idx: u32) -> (VersionedIndex<T>, &T) {
-        let Some(slot) = self.slot_at(idx) else {
-            unreachable!("index {idx} is out of bounds")
-        };
+    pub(crate) const fn get(&self, idx: u32) -> (VersionedIndex<T>, &T) {
+        let slot = self.slot_at(idx);
         (VersionedIndex::new(idx, slot.slot.version()), slot.value)
     }
 
-    pub(crate) fn get_versioned(&self, index: VersionedIndex<T>) -> Option<&T> {
+    pub(crate) const fn get_versioned(&self, index: VersionedIndex<T>) -> Option<&T> {
         let (current, value) = self.get(index.idx);
         if current.version == index.version {
             return Some(value);

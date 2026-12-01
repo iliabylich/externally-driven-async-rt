@@ -28,10 +28,7 @@ pub trait AsyncReadExt: AsyncRead {
                     Ok(len) => len,
                     Err(err) => return Err(ReadError::Io(err)),
                 };
-                let Some(rest) = core::mem::take(&mut buf).get_mut(len..) else {
-                    unreachable!("read() reported more read bytes than the buffer has");
-                };
-                buf = rest;
+                buf = &mut core::mem::take(&mut buf)[len..];
             }
             Ok(())
         }

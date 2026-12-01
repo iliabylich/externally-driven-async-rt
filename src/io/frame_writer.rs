@@ -56,10 +56,7 @@ impl<W: AsyncWrite, const N: usize> FrameWriter<W, N> {
     /// This method is cancel safe.
     pub async fn flush(&mut self) -> Result<(), WriteError<W::Error>> {
         while self.written < N {
-            let Some(rest) = self.buf.get(self.written..) else {
-                unreachable!("written is below N");
-            };
-            let len = match self.inner.write(rest).await {
+            let len = match self.inner.write(&self.buf[self.written..]).await {
                 Ok(0) => return Err(WriteError::WriteZero),
                 Ok(len) => len,
                 Err(err) => return Err(WriteError::Io(err)),

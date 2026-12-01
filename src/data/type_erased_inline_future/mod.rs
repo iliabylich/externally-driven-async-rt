@@ -165,9 +165,7 @@ unsafe fn drop_value<T>(value: NonNull<()>) {
 
 const fn assert_fits<T, const SIZE: usize>() {
     let (message, len) = too_big_message(size_of::<T>(), SIZE);
-    let Some((message, _)) = message.split_at_checked(len) else {
-        unreachable!()
-    };
+    let (message, _) = message.split_at(len);
     let Ok(message) = core::str::from_utf8(message) else {
         unreachable!()
     };
@@ -193,30 +191,19 @@ const fn push_usize(message: &mut [u8; 128], len: usize, mut n: usize) -> usize 
     let mut start = digits.len();
     loop {
         start = start.wrapping_sub(1);
-        let Some((_, [digit, ..])) = digits.split_at_mut_checked(start) else {
-            unreachable!()
-        };
-        let Some((_, [ascii, ..])) = b"0123456789".split_at_checked(n % 10) else {
-            unreachable!()
-        };
-        *digit = *ascii;
+        digits[start] = b"0123456789"[n % 10];
         n /= 10;
         if n == 0 {
             break;
         }
     }
-    let Some((_, digits)) = digits.split_at_checked(start) else {
-        unreachable!()
-    };
+    let (_, digits) = digits.split_at(start);
     push_bytes(message, len, digits)
 }
 
 const fn push_bytes(message: &mut [u8; 128], mut len: usize, mut bytes: &[u8]) -> usize {
     while let [byte, rest @ ..] = bytes {
-        let Some((_, [slot, ..])) = message.split_at_mut_checked(len) else {
-            unreachable!()
-        };
-        *slot = *byte;
+        message[len] = *byte;
         len = len.wrapping_add(1);
         bytes = rest;
     }
