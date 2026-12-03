@@ -15,8 +15,8 @@ use self::{
 use crate::{
     Context, NotEnoughResources,
     data::{
-        pool::ObjectPool,
         type_erased_inline_future::OutputKey,
+        versioned_object_pool::VersionedObjectPool,
         wake_queue::{WakeQueue, Woken},
     },
     errors::SlotWaiterTakenError,
@@ -26,7 +26,7 @@ use crate::{
 #[must_use]
 pub(crate) struct Tasks<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
 {
-    pool: ObjectPool<PoolTask<'s, TASK_SIZE>, TASKS>,
+    pool: VersionedObjectPool<PoolTask<'s, TASK_SIZE>, TASKS>,
     queue: WakeQueue<TASKS>,
     root: TaskEntry<'s, ROOT_TASK_SIZE>,
     slot_waiter: WakerSlot,
@@ -37,7 +37,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
 {
     pub(crate) const fn new() -> Self {
         Self {
-            pool: ObjectPool::new([const { PoolTask::new() }; TASKS]),
+            pool: VersionedObjectPool::new([const { PoolTask::new() }; TASKS]),
             queue: WakeQueue::new(),
             root: TaskEntry::new(),
             slot_waiter: WakerSlot::new(),

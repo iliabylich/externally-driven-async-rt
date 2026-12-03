@@ -5,7 +5,7 @@ use core::{
 };
 
 use crate::{
-    data::{pool::VersionedIndex, type_erased_inline_future::OutputKey},
+    data::{type_erased_inline_future::OutputKey, versioned_object_pool::VersionedIndex},
     tasks::TaskEntry,
 };
 

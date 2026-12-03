@@ -7,10 +7,7 @@ use core::{
 
 use crate::{
     NotEnoughResources,
-    data::{
-        indexed_min_heap::IndexedMinHeap,
-        pool::{ObjectPool, VersionedIndex},
-    },
+    data::{indexed_min_heap::IndexedMinHeap, object_pool::ObjectPool},
     time::Instant,
     waker_slot::WakerSlot,
 };
@@ -27,8 +24,6 @@ pub(crate) struct Timers<const N: usize> {
 struct TimerEntry {
     waker: WakerSlot,
 }
-
-type TimerIndex = VersionedIndex<TimerEntry>;
 
 impl<const N: usize> Timers<N> {
     pub(crate) const fn new(now: fn() -> Instant) -> Self {
@@ -50,41 +45,33 @@ impl<const N: usize> Timers<N> {
         (self.now)()
     }
 
-    fn entry(&self, index: TimerIndex) -> &TimerEntry {
-        let Some(timer) = self.pool.get_versioned(index) else {
-            unreachable!("stale timer {}/{}", index.idx(), index.version);
-        };
-        timer
-    }
-
-    fn alloc(&self, deadline: Instant, waker: &Waker) -> Result<TimerIndex, NotEnoughResources> {
-        let (index, timer) = self.pool.alloc().ok_or(NotEnoughResources::Timers)?;
+    fn alloc(&self, deadline: Instant, waker: &Waker) -> Result<usize, NotEnoughResources> {
+        let (idx, timer) = self.pool.alloc().ok_or(NotEnoughResources::Timers)?;
         let seq = self.next_seq.get();
         self.next_seq.set(seq.wrapping_add(1));
         timer.waker.store(waker);
-        self.armed.insert(index.idx(), (deadline, seq));
-        Ok(index)
+        self.armed.insert(idx, (deadline, seq));
+        Ok(idx)
     }
 
     pub(crate) const fn sleep_until(&self, deadline: Instant) -> Sleep<'_, N> {
         Sleep {
             timers: Some(self),
             deadline,
-            index: None,
+            idx: None,
         }
     }
 
-    fn set_waker(&self, index: TimerIndex, waker: &Waker) {
-        self.entry(index).waker.store(waker);
+    fn set_waker(&self, idx: usize, waker: &Waker) {
+        self.pool.get(idx).waker.store(waker);
     }
 
-    fn release(&self, index: TimerIndex) {
-        let timer = self.entry(index);
-        timer.waker.drop();
-        if self.armed.contains(index.idx()) {
-            self.armed.remove(index.idx());
+    fn release(&self, idx: usize) {
+        self.pool.get(idx).waker.drop();
+        if self.armed.contains(idx) {
+            self.armed.remove(idx);
         }
-        self.pool.free(index);
+        self.pool.free(idx);
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -98,7 +85,7 @@ impl<const N: usize> Timers<N> {
             return None;
         }
         self.armed.remove(idx);
-        let (_, timer) = self.pool.get(idx);
+        let timer = self.pool.get(idx);
         let Some(waker) = timer.waker.take() else {
             unreachable!("armed timer {idx} has no waker");
         };
@@ -111,7 +98,7 @@ impl<const N: usize> Timers<N> {
 pub struct Sleep<'t, const N: usize> {
     timers: Option<&'t Timers<N>>,
     deadline: Instant,
-    index: Option<TimerIndex>,
+    idx: Option<usize>,
 }
 
 impl<const N: usize> Future for Sleep<'_, N> {
@@ -123,19 +110,19 @@ impl<const N: usize> Future for Sleep<'_, N> {
             unreachable!("a finished sleep can't be polled again");
         };
         if timers.now() >= this.deadline {
-            if let Some(index) = this.index.take() {
-                timers.release(index);
+            if let Some(idx) = this.idx.take() {
+                timers.release(idx);
             }
             this.timers = None;
             return Poll::Ready(Ok(()));
         }
-        if let Some(index) = this.index {
-            timers.set_waker(index, cx.waker());
+        if let Some(idx) = this.idx {
+            timers.set_waker(idx, cx.waker());
             return Poll::Pending;
         }
         match timers.alloc(this.deadline, cx.waker()) {
-            Ok(index) => {
-                this.index = Some(index);
+            Ok(idx) => {
+                this.idx = Some(idx);
                 Poll::Pending
             }
             Err(err) => {
@@ -149,9 +136,9 @@ impl<const N: usize> Future for Sleep<'_, N> {
 impl<const N: usize> Drop for Sleep<'_, N> {
     fn drop(&mut self) {
         if let Some(timers) = self.timers
-            && let Some(index) = self.index
+            && let Some(idx) = self.idx
         {
-            timers.release(index);
+            timers.release(idx);
         }
     }
 }

@@ -2,7 +2,7 @@ use core::cell::UnsafeCell;
 
 use rustix::fd::RawFd;
 
-use super::pool::ObjectPool;
+use super::object_pool::ObjectPool;
 
 const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
 
@@ -23,22 +23,20 @@ impl<V, const N: usize> FdHashMap<V, N> {
     pub(crate) fn get(&self, key: RawFd) -> Option<&V> {
         // SAFETY: !Sync, and the `&` doesn't outlive this statement.
         let idx = (unsafe { &*UnsafeCell::raw_get(&raw const self.tree) }).find(key)?;
-        let (_, value) = self.pool.get(idx);
-        Some(value)
+        Some(self.pool.get(idx))
     }
 
     pub(crate) fn insert(&self, key: RawFd) -> Option<&V> {
-        let (index, value) = self.pool.alloc()?;
+        let (idx, value) = self.pool.alloc()?;
         // SAFETY: !Sync, and the `&mut` doesn't outlive this statement.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.tree) }).insert(key, index.idx());
+        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.tree) }).insert(key, idx);
         Some(value)
     }
 
     pub(crate) fn remove(&self, key: RawFd) {
         // SAFETY: !Sync, and the `&mut` doesn't outlive this statement.
         let idx = (unsafe { &mut *UnsafeCell::raw_get(&raw const self.tree) }).remove(key);
-        let (index, _) = self.pool.get(idx);
-        self.pool.free(index);
+        self.pool.free(idx);
     }
 }
 
