@@ -48,12 +48,6 @@ impl<T, const N: usize> VersionedObjectPool<T, N> {
         }
         Some(value)
     }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (VersionedIndex<T>, &T)> {
-        self.pool
-            .iter()
-            .map(|(idx, value)| (self.index(idx), value))
-    }
 }
 
 #[must_use]
@@ -119,12 +113,10 @@ mod tests {
             Some(index)
         };
         let value = |index| pool.get_versioned(index).map(Cell::get);
-        let first_in_iter = || pool.iter().next().map(|(index, _)| index);
 
         let old = alloc(1).unwrap();
         assert_eq!(value(old), Some(1));
         assert_eq!(pool.get(old.idx()).0, old);
-        assert_eq!(first_in_iter(), Some(old));
 
         pool.free(old);
         assert_eq!(value(old), None);
@@ -133,8 +125,7 @@ mod tests {
         assert_eq!(value(old), None);
         assert_eq!(value(new), Some(2));
 
-        pool.free(first_in_iter().unwrap());
+        pool.free(pool.get(new.idx()).0);
         assert_eq!(value(new), None);
-        assert_eq!(first_in_iter(), None);
     }
 }

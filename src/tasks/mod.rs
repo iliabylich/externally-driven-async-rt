@@ -156,8 +156,11 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
 
     pub(crate) fn drop_all(&self) {
         self.root.clear();
-        while let Some((id, entry)) = self.pool.iter().find(|(_, entry)| entry.has_task()) {
-            self.free(id, entry);
+        for idx in 0..TASKS {
+            let (id, entry) = self.pool.get(idx);
+            if entry.has_task() {
+                self.free(id, entry);
+            }
         }
     }
 }
