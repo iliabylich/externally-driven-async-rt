@@ -5,7 +5,6 @@ use core::{
 };
 
 use super::queue::{Popped, Queue};
-use crate::data::u32_to_usize;
 
 // SAFETY: matches `pthread_t pthread_self(void)` from libc, where `pthread_t` is a pointer on
 // macOS (an `unsigned long` on Linux), both `usize`-sized; it has no preconditions.
@@ -21,15 +20,15 @@ const UNCLAIMED: usize = 0;
 pub(crate) struct WakeQueue<const N: usize> {
     owner: AtomicUsize,
     queue: Queue<N>,
-    idxs: [u32; N],
-    root_idx: u32,
+    idxs: [usize; N],
+    root_idx: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub(crate) enum Woken {
     Root,
-    Task(u32),
+    Task(usize),
 }
 
 impl<const N: usize> WakeQueue<N> {
@@ -38,23 +37,21 @@ impl<const N: usize> WakeQueue<N> {
             assert!(N > 0, "wake queue capacity must not be zero");
             assert!(
                 offset_of!(Self, root_idx)
-                    == offset_of!(Self, idxs).wrapping_add(size_of::<[u32; N]>()),
+                    == offset_of!(Self, idxs).wrapping_add(size_of::<[usize; N]>()),
                 "the root idx must directly follow the task idxs"
             );
         }
         let mut idxs = [0; N];
-        let mut rest: &mut [u32] = &mut idxs;
-        let mut idx: u32 = 0;
-        while let [first, tail @ ..] = rest {
-            *first = idx;
+        let mut idx: usize = 0;
+        while idx < N {
+            idxs[idx] = idx;
             idx = idx.wrapping_add(1);
-            rest = tail;
         }
         Self {
             owner: AtomicUsize::new(UNCLAIMED),
             queue: Queue::new(),
             idxs,
-            root_idx: idx,
+            root_idx: N,
         }
     }
 
@@ -62,15 +59,14 @@ impl<const N: usize> WakeQueue<N> {
         self.owner.store(pthread_self(), Relaxed);
     }
 
-    pub(crate) fn waker(&self, idx: u32) -> Waker {
+    pub(crate) fn waker(&self, idx: usize) -> Waker {
         self.assert_claimed();
-        let idx = u32_to_usize(idx);
         if idx >= N {
             unreachable!("slot {idx} is out of bounds");
         }
         let ptr = core::ptr::from_ref(self)
             .wrapping_byte_add(offset_of!(Self, idxs))
-            .cast::<u32>()
+            .cast::<usize>()
             .wrapping_add(idx);
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to a
         // task idx of a claimed queue, derived from a pointer to the whole queue. The caller of
@@ -78,7 +74,7 @@ impl<const N: usize> WakeQueue<N> {
         // dropped.
         // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
         // change after `new`) and the atomic `owner`, and panics on any other thread before it
-        // touches the `Cell`s of `queue`.
+        // touches `queue`.
         unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
     }
 
@@ -86,14 +82,14 @@ impl<const N: usize> WakeQueue<N> {
         self.assert_claimed();
         let ptr = core::ptr::from_ref(self)
             .wrapping_byte_add(offset_of!(Self, root_idx))
-            .cast::<u32>();
+            .cast::<usize>();
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to the
         // root idx of a claimed queue, derived from a pointer to the whole queue. The caller of
         // `EventLoop::new` guarantees that the waker is dropped before the queue moves or is
         // dropped.
         // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
         // change after `new`) and the atomic `owner`, and panics on any other thread before it
-        // touches the `Cell`s of `queue`.
+        // touches `queue`.
         unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
     }
 
@@ -103,7 +99,7 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(crate) fn push(&self, idx: u32) {
+    pub(crate) fn push(&self, idx: usize) {
         self.queue.push(idx);
     }
 
@@ -112,10 +108,9 @@ impl<const N: usize> WakeQueue<N> {
     }
 
     pub(crate) fn pop(&self) -> Option<Woken> {
-        match self.queue.pop() {
-            None => None,
-            Some(Popped::Extra) => Some(Woken::Root),
-            Some(Popped::Slot(idx)) => Some(Woken::Task(idx)),
+        match self.queue.pop()? {
+            Popped::Extra => Some(Woken::Root),
+            Popped::Slot(idx) => Some(Woken::Task(idx)),
         }
     }
 }
@@ -129,7 +124,7 @@ fn clone<const N: usize>(ptr: *const ()) -> RawWaker {
 }
 
 unsafe fn wake<const N: usize>(ptr: *const ()) {
-    let ptr = ptr.cast::<u32>();
+    let ptr = ptr.cast::<usize>();
     // SAFETY: `ptr` comes from `WakeQueue::waker` or `WakeQueue::root_waker`: it points to
     // `idxs[idx]`, which holds `idx`, or to `root_idx`, which holds `N` and directly follows
     // `idxs` (asserted in `new`), of a claimed queue that is still alive (guaranteed by the
@@ -137,7 +132,7 @@ unsafe fn wake<const N: usize>(ptr: *const ()) {
     let (idx, queue) = unsafe {
         let idx = *ptr;
         let queue = ptr
-            .sub(u32_to_usize(idx))
+            .sub(idx)
             .byte_sub(offset_of!(WakeQueue<N>, idxs))
             .cast::<WakeQueue<N>>();
         (idx, &*queue)

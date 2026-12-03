@@ -52,7 +52,7 @@ impl<const N: usize> Timers<N> {
 
     fn entry(&self, index: TimerIndex) -> &TimerEntry {
         let Some(timer) = self.pool.get_versioned(index) else {
-            unreachable!("stale timer {}/{}", index.idx, index.version);
+            unreachable!("stale timer {}/{}", index.idx(), index.version);
         };
         timer
     }
@@ -62,7 +62,7 @@ impl<const N: usize> Timers<N> {
         let seq = self.next_seq.get();
         self.next_seq.set(seq.wrapping_add(1));
         timer.waker.store(waker);
-        self.armed.insert(index.idx, (deadline, seq));
+        self.armed.insert(index.idx(), (deadline, seq));
         Ok(index)
     }
 
@@ -81,8 +81,8 @@ impl<const N: usize> Timers<N> {
     fn release(&self, index: TimerIndex) {
         let timer = self.entry(index);
         timer.waker.drop();
-        if self.armed.contains(index.idx) {
-            self.armed.remove(index.idx);
+        if self.armed.contains(index.idx()) {
+            self.armed.remove(index.idx());
         }
         self.pool.free(index);
     }

@@ -1,114 +1,136 @@
-use core::cell::Cell;
-
-use crate::data::u32_to_usize;
+use core::cell::UnsafeCell;
 
 #[must_use]
-pub(crate) struct IndexedMinHeap<K, const N: usize> {
-    len: Cell<usize>,
-    heap: [Cell<u32>; N],
-    keys: [Cell<Option<K>>; N],
-    positions: [Cell<usize>; N],
+pub(crate) struct IndexedMinHeap<V, const N: usize>(UnsafeCell<Inner<V, N>>);
+
+impl<V: Ord + Copy, const N: usize> IndexedMinHeap<V, N> {
+    pub(crate) const fn new() -> Self {
+        Self(UnsafeCell::new(Inner::new()))
+    }
+
+    pub(crate) const fn contains(&self, idx: usize) -> bool {
+        // SAFETY: !Sync, and the `&` doesn't outlive this call.
+        (unsafe { &*UnsafeCell::raw_get(&raw const self.0) }).contains(idx)
+    }
+
+    pub(crate) fn insert(&self, idx: usize, value: V) {
+        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
+        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).insert(idx, value);
+    }
+
+    pub(crate) fn remove(&self, idx: usize) {
+        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
+        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).remove(idx);
+    }
+
+    pub(crate) fn peek(&self) -> Option<(usize, V)> {
+        // SAFETY: !Sync, and the `&` doesn't outlive this call.
+        (unsafe { &*UnsafeCell::raw_get(&raw const self.0) }).peek()
+    }
 }
 
-impl<K: Ord + Copy, const N: usize> IndexedMinHeap<K, N> {
-    pub(crate) const fn new() -> Self {
+#[must_use]
+struct Inner<V, const N: usize> {
+    len: usize,
+    values: [Option<V>; N],
+    heap_idx_to_external_idx: [usize; N],
+    external_idx_to_heap_idx: [Option<usize>; N],
+}
+
+impl<V: Ord + Copy, const N: usize> Inner<V, N> {
+    const fn new() -> Self {
         Self {
-            len: Cell::new(0),
-            heap: [const { Cell::new(0) }; N],
-            keys: [const { Cell::new(None) }; N],
-            positions: [const { Cell::new(0) }; N],
+            len: 0,
+            values: [None; N],
+            heap_idx_to_external_idx: [0; N],
+            external_idx_to_heap_idx: [None; N],
         }
     }
 
-    const fn idx_at(&self, pos: usize) -> u32 {
-        self.heap[pos].get()
-    }
-
-    fn key_at(&self, pos: usize) -> K {
-        let idx = self.idx_at(pos);
-        let Some(key) = self.keys[u32_to_usize(idx)].get() else {
-            unreachable!("slot {idx} at heap position {pos} has no key");
+    fn value_at(&self, heap_idx: usize) -> V {
+        let Some(value) = self.values[heap_idx] else {
+            unreachable!("heap index {heap_idx} has no value");
         };
-        key
+        value
     }
 
-    fn place(&self, pos: usize, idx: u32) {
-        self.heap[pos].set(idx);
-        self.positions[u32_to_usize(idx)].set(pos);
+    const fn swap(&mut self, a: usize, b: usize) {
+        self.values.swap(a, b);
+        self.heap_idx_to_external_idx.swap(a, b);
+        self.external_idx_to_heap_idx[self.heap_idx_to_external_idx[a]] = Some(a);
+        self.external_idx_to_heap_idx[self.heap_idx_to_external_idx[b]] = Some(b);
     }
 
-    fn swap(&self, a: usize, b: usize) {
-        let idx_a = self.idx_at(a);
-        let idx_b = self.idx_at(b);
-        self.place(a, idx_b);
-        self.place(b, idx_a);
-    }
-
-    fn sift_up(&self, mut pos: usize) {
-        while pos > 0 {
-            let parent = pos.wrapping_sub(1) / 2;
-            if self.key_at(pos) >= self.key_at(parent) {
+    fn sift_up(&mut self, mut heap_idx: usize) {
+        while heap_idx > 0 {
+            let parent = heap_idx.wrapping_sub(1) / 2;
+            if self.value_at(heap_idx) >= self.value_at(parent) {
                 return;
             }
-            self.swap(pos, parent);
-            pos = parent;
+            self.swap(heap_idx, parent);
+            heap_idx = parent;
         }
     }
 
-    fn sift_down(&self, mut pos: usize) {
-        let len = self.len.get();
+    fn sift_down(&mut self, mut heap_idx: usize) {
         loop {
-            let left = pos.wrapping_mul(2).wrapping_add(1);
+            let left = heap_idx.wrapping_mul(2).wrapping_add(1);
             let right = left.wrapping_add(1);
-            let mut smallest = pos;
-            if left < len && self.key_at(left) < self.key_at(smallest) {
-                smallest = left;
+            let mut smallest = heap_idx;
+            for child in [left, right] {
+                if child < self.len && self.value_at(child) < self.value_at(smallest) {
+                    smallest = child;
+                }
             }
-            if right < len && self.key_at(right) < self.key_at(smallest) {
-                smallest = right;
-            }
-            if smallest == pos {
+            if smallest == heap_idx {
                 return;
             }
-            self.swap(pos, smallest);
-            pos = smallest;
+            self.swap(heap_idx, smallest);
+            heap_idx = smallest;
         }
     }
 
-    pub(crate) const fn contains(&self, idx: u32) -> bool {
-        self.keys[u32_to_usize(idx)].get().is_some()
+    const fn contains(&self, external_idx: usize) -> bool {
+        self.external_idx_to_heap_idx[external_idx].is_some()
     }
 
-    pub(crate) fn insert(&self, idx: u32, key: K) {
-        if self.keys[u32_to_usize(idx)].replace(Some(key)).is_some() {
-            unreachable!("slot {idx} is already in the heap");
+    fn insert(&mut self, external_idx: usize, value: V) {
+        let heap_idx = self.len;
+        if self.external_idx_to_heap_idx[external_idx]
+            .replace(heap_idx)
+            .is_some()
+        {
+            unreachable!("{external_idx} is already in the heap");
         }
-        let pos = self.len.get();
-        self.place(pos, idx);
-        self.len.set(pos.wrapping_add(1));
-        self.sift_up(pos);
+        self.values[heap_idx] = Some(value);
+        self.heap_idx_to_external_idx[heap_idx] = external_idx;
+        self.len = heap_idx.wrapping_add(1);
+        self.sift_up(heap_idx);
     }
 
-    pub(crate) fn remove(&self, idx: u32) {
-        if self.keys[u32_to_usize(idx)].get().is_none() {
-            unreachable!("slot {idx} is not in the heap");
+    fn remove(&mut self, external_idx: usize) {
+        let Some(heap_idx) = self.external_idx_to_heap_idx[external_idx].take() else {
+            unreachable!("{external_idx} is not in the heap");
+        };
+        let last = self.len.wrapping_sub(1);
+        let moved_value = self.values[last].take();
+        self.len = last;
+        if heap_idx == last {
+            return;
         }
-        let pos = self.positions[u32_to_usize(idx)].get();
-        let last = self.len.get().wrapping_sub(1);
-        self.swap(pos, last);
-        self.len.set(last);
-        self.keys[u32_to_usize(idx)].set(None);
-        if pos < last {
-            self.sift_down(pos);
-            self.sift_up(pos);
-        }
+        let moved_external_idx = self.heap_idx_to_external_idx[last];
+        self.values[heap_idx] = moved_value;
+        self.heap_idx_to_external_idx[heap_idx] = moved_external_idx;
+        self.external_idx_to_heap_idx[moved_external_idx] = Some(heap_idx);
+        self.sift_down(heap_idx);
+        self.sift_up(heap_idx);
     }
 
-    pub(crate) fn peek(&self) -> Option<(u32, K)> {
-        if self.len.get() == 0 {
+    fn peek(&self) -> Option<(usize, V)> {
+        if self.len == 0 {
             return None;
         }
-        Some((self.idx_at(0), self.key_at(0)))
+        Some((self.heap_idx_to_external_idx[0], self.value_at(0)))
     }
 }
 
@@ -118,7 +140,7 @@ mod tests {
 
     #[test]
     fn full_test() {
-        let heap = IndexedMinHeap::<u32, 7>::new();
+        let heap = IndexedMinHeap::<u8, 7>::new();
         assert_eq!(heap.peek(), None);
         assert!(!heap.contains(0));
 

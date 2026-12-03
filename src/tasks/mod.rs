@@ -98,7 +98,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Fut: Future + 's,
     {
         let output = entry.write_future(future);
-        self.queue.push(id.idx);
+        self.queue.push(id.idx());
         JoinHandle {
             tasks: self,
             id,
@@ -146,7 +146,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         self.root.take_output(key)
     }
 
-    fn run_task(&self, idx: u32) {
+    fn run_task(&self, idx: usize) {
         let (id, entry) = self.pool.get(idx);
         match entry.poll(&self.queue.waker(idx)) {
             Slot::Keep => {}

@@ -107,7 +107,7 @@ fn a_panicking_poll_can_still_be_cleared() {
 #[test]
 #[should_panic = "the future panics on drop"]
 fn a_panicking_drop_is_not_repeated() {
-    struct PanicsOnDrop<'a>(&'a Cell<u32>);
+    struct PanicsOnDrop<'a>(&'a Cell<u8>);
 
     impl Future for PanicsOnDrop<'_> {
         type Output = ();
@@ -124,7 +124,7 @@ fn a_panicking_drop_is_not_repeated() {
         }
     }
 
-    struct ClearOnUnwind<'a, 's>(&'a TypeErasedInlineFuture<'s, 64>, &'a Cell<u32>);
+    struct ClearOnUnwind<'a, 's>(&'a TypeErasedInlineFuture<'s, 64>, &'a Cell<u8>);
 
     impl Drop for ClearOnUnwind<'_, '_> {
         fn drop(&mut self) {
