@@ -26,7 +26,7 @@ pub(crate) struct WakeQueue<const N: usize> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
-pub(crate) enum Woken {
+pub(crate) enum WakeTaskId {
     Root,
     Task(usize),
 }
@@ -59,38 +59,29 @@ impl<const N: usize> WakeQueue<N> {
         self.owner.store(pthread_self(), Relaxed);
     }
 
-    pub(crate) fn waker(&self, idx: usize) -> Waker {
+    pub(crate) fn waker(&self, id: WakeTaskId) -> Waker {
         self.assert_claimed();
-        if idx >= N {
-            unreachable!("slot {idx} is out of bounds");
-        }
+        let idx = match id {
+            WakeTaskId::Root => N,
+            WakeTaskId::Task(idx) => {
+                if idx >= N {
+                    unreachable!("slot {idx} is out of bounds");
+                }
+                idx
+            }
+        };
         let ptr = core::ptr::from_ref(self)
             .wrapping_byte_add(offset_of!(Self, idxs))
             .cast::<usize>()
             .wrapping_add(idx);
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to a
-        // task idx of a claimed queue, derived from a pointer to the whole queue. The caller of
-        // `EventLoop::new` guarantees that the waker is dropped before the queue moves or is
-        // dropped.
+        // task idx of a claimed queue, or to the root idx that directly follows them, derived from
+        // a pointer to the whole queue. The caller of `EventLoop::new` guarantees that the waker
+        // is dropped before the queue moves or is dropped.
         // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
         // change after `new`) and the atomic `owner`, and panics on any other thread before it
         // touches `queue`.
-        unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
-    }
-
-    pub(crate) fn root_waker(&self) -> Waker {
-        self.assert_claimed();
-        let ptr = core::ptr::from_ref(self)
-            .wrapping_byte_add(offset_of!(Self, root_idx))
-            .cast::<usize>();
-        // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to the
-        // root idx of a claimed queue, derived from a pointer to the whole queue. The caller of
-        // `EventLoop::new` guarantees that the waker is dropped before the queue moves or is
-        // dropped.
-        // The waker may be woken on any thread: `wake` only reads `idxs`, `root_idx` (which never
-        // change after `new`) and the atomic `owner`, and panics on any other thread before it
-        // touches `queue`.
-        unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), vtable::<N>())) }
+        unsafe { Waker::from_raw(RawWaker::new(ptr.cast(), QueueWaker::<N>::VTABLE)) }
     }
 
     fn assert_claimed(&self) {
@@ -99,57 +90,58 @@ impl<const N: usize> WakeQueue<N> {
         }
     }
 
-    pub(crate) fn push(&self, idx: usize) {
-        self.queue.push(idx);
+    pub(crate) fn push(&self, id: WakeTaskId) {
+        match id {
+            WakeTaskId::Root => self.queue.push_extra(),
+            WakeTaskId::Task(idx) => self.queue.push(idx),
+        }
     }
 
-    pub(crate) fn push_root(&self) {
-        self.queue.push_extra();
-    }
-
-    pub(crate) fn pop(&self) -> Option<Woken> {
+    pub(crate) fn pop(&self) -> Option<WakeTaskId> {
         match self.queue.pop()? {
-            Popped::Extra => Some(Woken::Root),
-            Popped::Slot(idx) => Some(Woken::Task(idx)),
+            Popped::Extra => Some(WakeTaskId::Root),
+            Popped::Slot(idx) => Some(WakeTaskId::Task(idx)),
         }
     }
 }
 
-fn vtable<const N: usize>() -> &'static RawWakerVTable {
-    const { &RawWakerVTable::new(clone::<N>, wake::<N>, wake::<N>, drop_waker) }
-}
+struct QueueWaker<const N: usize>;
 
-fn clone<const N: usize>(ptr: *const ()) -> RawWaker {
-    RawWaker::new(ptr, vtable::<N>())
-}
+impl<const N: usize> QueueWaker<N> {
+    const VTABLE: &'static RawWakerVTable =
+        &RawWakerVTable::new(Self::clone, Self::wake, Self::wake, Self::drop_waker);
 
-unsafe fn wake<const N: usize>(ptr: *const ()) {
-    let ptr = ptr.cast::<usize>();
-    // SAFETY: `ptr` comes from `WakeQueue::waker` or `WakeQueue::root_waker`: it points to
-    // `idxs[idx]`, which holds `idx`, or to `root_idx`, which holds `N` and directly follows
-    // `idxs` (asserted in `new`), of a claimed queue that is still alive (guaranteed by the
-    // caller of `EventLoop::new`), and carries the provenance of the whole queue, so stepping back by `idx` idxs and by the offset of `idxs` lands on that queue.
-    let (idx, queue) = unsafe {
-        let idx = *ptr;
-        let queue = ptr
-            .sub(idx)
-            .byte_sub(offset_of!(WakeQueue<N>, idxs))
-            .cast::<WakeQueue<N>>();
-        (idx, &*queue)
-    };
-    assert_eq!(
-        queue.owner.load(Relaxed),
-        pthread_self(),
-        "a Waker must only be woken on the thread of its EventLoop"
-    );
-    if idx == queue.root_idx {
-        queue.push_root();
-    } else {
-        queue.push(idx);
+    const fn clone(ptr: *const ()) -> RawWaker {
+        RawWaker::new(ptr, Self::VTABLE)
     }
-}
 
-const fn drop_waker(_: *const ()) {}
+    unsafe fn wake(ptr: *const ()) {
+        let ptr = ptr.cast::<usize>();
+        // SAFETY: `ptr` comes from `WakeQueue::waker`: it points to `idxs[idx]`, which holds `idx`, or to `root_idx`, which holds `N` and directly follows
+        // `idxs` (asserted in `new`), of a claimed queue that is still alive (guaranteed by the
+        // caller of `EventLoop::new`), and carries the provenance of the whole queue, so stepping back by `idx` idxs and by the offset of `idxs` lands on that queue.
+        let (idx, queue) = unsafe {
+            let idx = *ptr;
+            let queue = ptr
+                .sub(idx)
+                .byte_sub(offset_of!(WakeQueue<N>, idxs))
+                .cast::<WakeQueue<N>>();
+            (idx, &*queue)
+        };
+        assert_eq!(
+            queue.owner.load(Relaxed),
+            pthread_self(),
+            "a Waker must only be woken on the thread of its EventLoop"
+        );
+        if idx == queue.root_idx {
+            queue.push(WakeTaskId::Root);
+        } else {
+            queue.push(WakeTaskId::Task(idx));
+        }
+    }
+
+    const fn drop_waker(_: *const ()) {}
+}
 
 #[cfg(test)]
 mod tests;

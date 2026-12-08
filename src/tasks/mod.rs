@@ -13,7 +13,7 @@ use crate::{
     data::{
         type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
         versioned_object_pool::VersionedObjectPool,
-        wake_queue::{WakeQueue, Woken},
+        wake_queue::{WakeQueue, WakeTaskId},
         waker_slot::WakerSlot,
     },
     errors::SlotWaiterTakenError,
@@ -63,7 +63,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Fut: Future + 's,
     {
         let key = self.root.write_future(future);
-        self.queue.push_root();
+        self.queue.push(WakeTaskId::Root);
         key
     }
 
@@ -77,7 +77,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Fut: Future + 's,
     {
         let output = entry.write_future(future);
-        self.queue.push(id.idx());
+        self.queue.push(WakeTaskId::Task(id.idx()));
         JoinHandle {
             tasks: self,
             id,
@@ -106,20 +106,21 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         loop {
             match self.queue.pop() {
                 None => return ran,
-                Some(Woken::Root) => {
+                Some(WakeTaskId::Root) => {
                     if self.run_root().is_ready() {
                         return Ran::RootFinished;
                     }
                 }
-                Some(Woken::Task(idx)) => self.run_task(idx),
+                Some(WakeTaskId::Task(idx)) => self.run_task(idx),
             }
             ran = Ran::Progress;
         }
     }
 
     fn run_root(&self) -> Poll<()> {
-        self.root
-            .poll(&mut task::Context::from_waker(&self.queue.root_waker()))
+        self.root.poll(&mut task::Context::from_waker(
+            &self.queue.waker(WakeTaskId::Root),
+        ))
     }
 
     pub(crate) fn take_root_output<T>(&self, key: &OutputKey<'_, 's, ROOT_TASK_SIZE, T>) -> T {
@@ -128,7 +129,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
 
     fn run_task(&self, idx: usize) {
         let (id, entry) = self.pool.get(idx);
-        match entry.poll(&self.queue.waker(idx)) {
+        match entry.poll(&self.queue.waker(WakeTaskId::Task(idx))) {
             Slot::Keep => {}
             Slot::Free => self.free(id, entry),
         }
