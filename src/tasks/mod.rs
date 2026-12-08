@@ -51,25 +51,8 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     where
         Fut: Future + 's,
     {
-        let (_, join) = self.spawn_task(future)?;
-        Ok(join)
-    }
-
-    fn spawn_task<Fut>(
-        &'s self,
-        future: Fut,
-    ) -> Result<
-        (
-            TaskId<'s, TASK_SIZE>,
-            JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>,
-        ),
-        NotEnoughResources,
-    >
-    where
-        Fut: Future + 's,
-    {
         let (id, entry) = self.pool.alloc().ok_or(NotEnoughResources::Tasks)?;
-        Ok((id, self.spawn_reserved(id, entry, future)))
+        Ok(self.spawn_reserved(id, entry, future))
     }
 
     pub(crate) fn spawn_root<Fut>(
