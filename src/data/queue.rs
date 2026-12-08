@@ -1,31 +1,31 @@
 use core::{cell::UnsafeCell, mem};
 
 #[must_use]
-pub(crate) struct Queue<const N: usize>(UnsafeCell<Inner<N>>);
+pub(super) struct Queue<const N: usize>(UnsafeCell<Inner<N>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
-pub(crate) enum Popped {
+pub(super) enum Popped {
     Slot(usize),
     Extra,
 }
 
 impl<const N: usize> Queue<N> {
-    pub(crate) const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self(UnsafeCell::new(Inner::new()))
     }
 
-    pub(crate) fn push(&self, idx: usize) {
+    pub(super) fn push(&self, idx: usize) {
         // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
         (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).push(idx);
     }
 
-    pub(crate) fn push_extra(&self) {
+    pub(super) fn push_extra(&self) {
         // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
         (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).push_extra();
     }
 
-    pub(crate) fn pop(&self) -> Option<Popped> {
+    pub(super) fn pop(&self) -> Option<Popped> {
         // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
         (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).pop()
     }
