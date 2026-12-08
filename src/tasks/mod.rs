@@ -1,5 +1,4 @@
 mod pool_task;
-mod task_entry;
 mod task_reservation;
 
 use core::{
@@ -7,15 +6,12 @@ use core::{
     task::{self, Poll, ready},
 };
 
+use self::pool_task::{PoolTask, Slot, TaskId};
 pub use self::task_reservation::TaskReservation;
-use self::{
-    pool_task::{PoolTask, Slot, TaskId},
-    task_entry::TaskEntry,
-};
 use crate::{
     Context, NotEnoughResources,
     data::{
-        type_erased_inline_future::OutputKey,
+        type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
         versioned_object_pool::VersionedObjectPool,
         wake_queue::{WakeQueue, Woken},
     },
@@ -28,7 +24,7 @@ pub(crate) struct Tasks<'s, const TASKS: usize, const TASK_SIZE: usize, const RO
 {
     pool: VersionedObjectPool<PoolTask<'s, TASK_SIZE>, TASKS>,
     queue: WakeQueue<TASKS>,
-    root: TaskEntry<'s, ROOT_TASK_SIZE>,
+    root: TypeErasedInlineFuture<'s, ROOT_TASK_SIZE>,
     slot_waiter: WakerSlot,
 }
 
@@ -39,7 +35,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Self {
             pool: VersionedObjectPool::new([const { PoolTask::new() }; TASKS]),
             queue: WakeQueue::new(),
-            root: TaskEntry::new(),
+            root: TypeErasedInlineFuture::empty(),
             slot_waiter: WakerSlot::new(),
         }
     }
@@ -139,7 +135,8 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     }
 
     fn run_root(&self) -> Poll<()> {
-        self.root.poll(&self.queue.root_waker())
+        self.root
+            .poll(&mut task::Context::from_waker(&self.queue.root_waker()))
     }
 
     pub(crate) fn take_root_output<T>(&self, key: &OutputKey<'_, 's, ROOT_TASK_SIZE, T>) -> T {

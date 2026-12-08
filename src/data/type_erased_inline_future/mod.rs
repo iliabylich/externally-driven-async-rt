@@ -75,6 +75,14 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
         }
     }
 
+    pub(crate) const fn is_empty(&self) -> bool {
+        matches!(self.state.get(), State::Empty)
+    }
+
+    pub(crate) const fn is_future(&self) -> bool {
+        matches!(self.state.get(), State::Future { .. })
+    }
+
     pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
         let State::Future { poll, drop } = self.state.get() else {
             unreachable!("only a future can be polled");

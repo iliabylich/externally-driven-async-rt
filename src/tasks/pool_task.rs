@@ -1,17 +1,17 @@
 use core::{
     cell::Cell,
     future::Future,
-    task::{Poll, Waker},
+    task::{Context, Poll, Waker},
 };
 
-use crate::{
-    data::{type_erased_inline_future::OutputKey, versioned_object_pool::VersionedIndex},
-    tasks::TaskEntry,
+use crate::data::{
+    type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
+    versioned_object_pool::VersionedIndex,
 };
 
 #[must_use]
 pub(super) struct PoolTask<'s, const SIZE: usize> {
-    entry: TaskEntry<'s, SIZE>,
+    future: TypeErasedInlineFuture<'s, SIZE>,
     join: Cell<JoinState>,
 }
 
@@ -31,7 +31,7 @@ pub(super) enum Slot {
 impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
     pub(super) const fn new() -> Self {
         Self {
-            entry: TaskEntry::new(),
+            future: TypeErasedInlineFuture::empty(),
             join: Cell::new(JoinState::Attached),
         }
     }
@@ -41,15 +41,22 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
         Fut: Future + 's,
     {
         self.join.set(JoinState::Attached);
-        self.entry.write_future(future)
+        self.future.write_future(future)
     }
 
     pub(super) const fn has_task(&self) -> bool {
-        self.entry.has_task()
+        !self.future.is_empty()
     }
 
     pub(super) fn poll(&self, waker: &Waker) -> Slot {
-        if self.entry.poll(waker).is_pending() {
+        if !self.future.is_future() {
+            return Slot::Keep;
+        }
+        if self
+            .future
+            .poll(&mut Context::from_waker(waker))
+            .is_pending()
+        {
             return Slot::Keep;
         }
         match self.join.replace(JoinState::Finished) {
@@ -68,7 +75,7 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
             JoinState::Attached | JoinState::Waiting(_) => Poll::Pending,
             JoinState::Finished => {
                 self.join.set(JoinState::Finished);
-                Poll::Ready(self.entry.take_output(key))
+                Poll::Ready(self.future.take_output(key))
             }
             JoinState::Detached => unreachable!("a detached task has no join handle"),
         }
@@ -84,7 +91,7 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
 
     pub(super) fn clear(&self) {
         self.join.set(JoinState::Attached);
-        self.entry.clear();
+        self.future.clear();
     }
 }
 
