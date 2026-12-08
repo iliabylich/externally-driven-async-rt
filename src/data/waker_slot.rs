@@ -1,14 +1,24 @@
 use core::{cell::Cell, task::Waker};
 
-#[must_use]
-pub(crate) struct WakerSlot(Cell<Option<Waker>>);
+pub(crate) trait WakerImpl: Clone {
+    fn wake_by_ref(&self);
+}
 
-impl WakerSlot {
+impl WakerImpl for Waker {
+    fn wake_by_ref(&self) {
+        Self::wake_by_ref(self);
+    }
+}
+
+#[must_use]
+pub(crate) struct WakerSlot<W: WakerImpl = Waker>(Cell<Option<W>>);
+
+impl<W: WakerImpl> WakerSlot<W> {
     pub(crate) const fn new() -> Self {
         Self(Cell::new(None))
     }
 
-    pub(crate) fn store(&self, waker: &Waker) {
+    pub(crate) fn store(&self, waker: &W) {
         if let Some(mut stored) = self.0.take() {
             stored.clone_from(waker);
             self.0.set(Some(stored));
@@ -25,7 +35,7 @@ impl WakerSlot {
         }
     }
 
-    pub(crate) const fn take(&self) -> Option<Waker> {
+    pub(crate) const fn take(&self) -> Option<W> {
         self.0.replace(None)
     }
 
@@ -43,41 +53,25 @@ impl WakerSlot {
 
 #[cfg(test)]
 mod tests {
-    use core::{
-        cell::Cell,
-        task::{RawWaker, RawWakerVTable, Waker},
-    };
+    use core::cell::Cell;
 
-    use super::WakerSlot;
+    use super::{WakerImpl, WakerSlot};
 
-    const VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake, drop_waker);
+    #[derive(Clone)]
+    struct CountingWaker<'a>(&'a Cell<u32>);
 
-    fn clone(ptr: *const ()) -> RawWaker {
-        RawWaker::new(ptr, &VTABLE)
-    }
-
-    unsafe fn wake(ptr: *const ()) {
-        // SAFETY: `ptr` comes from `counting_waker`, whose caller keeps the `Cell<u32>` alive.
-        let wakes = unsafe { &*ptr.cast::<Cell<u32>>() };
-        wakes.update(|wakes| wakes + 1);
-    }
-
-    const fn drop_waker(_: *const ()) {}
-
-    /// # Safety
-    ///
-    /// `wakes` must outlive the returned waker and all of its clones.
-    unsafe fn counting_waker(wakes: &Cell<u32>) -> Waker {
-        // SAFETY: the vtable only reads `wakes` through the pointer, which the caller keeps alive.
-        unsafe { Waker::from_raw(RawWaker::new(core::ptr::from_ref(wakes).cast(), &VTABLE)) }
+    impl WakerImpl for CountingWaker<'_> {
+        fn wake_by_ref(&self) {
+            self.0.update(|wakes| wakes + 1);
+        }
     }
 
     #[test]
     fn full_test() {
         let a_wakes = Cell::new(0);
         let b_wakes = Cell::new(0);
-        // SAFETY: both counters are declared before the wakers and the slot, so they outlive them.
-        let (a, b) = unsafe { (counting_waker(&a_wakes), counting_waker(&b_wakes)) };
+        let a = CountingWaker(&a_wakes);
+        let b = CountingWaker(&b_wakes);
         let slot = WakerSlot::new();
 
         assert!(!slot.is_set());
@@ -97,7 +91,7 @@ mod tests {
 
         let waker = slot.take().unwrap();
         assert!(!slot.is_set());
-        waker.wake();
+        waker.wake_by_ref();
         assert_eq!([a_wakes.get(), b_wakes.get()], [2, 2]);
 
         slot.store(&a);
