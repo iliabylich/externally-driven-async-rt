@@ -1,28 +1,26 @@
-use core::cell::UnsafeCell;
+use core::cell::RefCell;
 
 #[must_use]
 pub(crate) struct ObjectPool<T, const N: usize> {
-    inner: UnsafeCell<Inner<N>>,
+    indexes: RefCell<Indexes<N>>,
     values: [T; N],
 }
 
 impl<T, const N: usize> ObjectPool<T, N> {
     pub(crate) const fn new(values: [T; N]) -> Self {
         Self {
-            inner: UnsafeCell::new(Inner::new()),
+            indexes: RefCell::new(Indexes::new()),
             values,
         }
     }
 
     pub(crate) fn alloc(&self) -> Option<(usize, &T)> {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this statement.
-        let idx = (unsafe { &mut *UnsafeCell::raw_get(&raw const self.inner) }).alloc()?;
+        let idx = self.indexes.borrow_mut().alloc()?;
         Some((idx, &self.values[idx]))
     }
 
     pub(crate) fn free(&self, idx: usize) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.inner) }).free(idx);
+        self.indexes.borrow_mut().free(idx);
     }
 }
 
@@ -35,7 +33,7 @@ impl<T, const N: usize> core::ops::Index<usize> for ObjectPool<T, N> {
 }
 
 #[must_use]
-struct Inner<const N: usize> {
+struct Indexes<const N: usize> {
     free_head: Option<usize>,
     slots: [Slot; N],
 }
@@ -46,7 +44,7 @@ enum Slot {
     Used,
 }
 
-impl<const N: usize> Inner<N> {
+impl<const N: usize> Indexes<N> {
     const fn new() -> Self {
         Self {
             free_head: Some(0),

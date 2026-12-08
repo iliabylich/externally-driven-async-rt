@@ -1,4 +1,4 @@
-use core::cell::UnsafeCell;
+use core::cell::RefCell;
 
 use rustix::fd::RawFd;
 
@@ -8,34 +8,31 @@ const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
 
 #[must_use]
 pub(crate) struct FdHashMap<V, const N: usize> {
-    tree: UnsafeCell<FdTree<N>>,
+    tree: RefCell<FdTree<N>>,
     pool: ObjectPool<V, N>,
 }
 
 impl<V, const N: usize> FdHashMap<V, N> {
     pub(crate) const fn new(values: [V; N]) -> Self {
         Self {
-            tree: UnsafeCell::new(FdTree::new()),
+            tree: RefCell::new(FdTree::new()),
             pool: ObjectPool::new(values),
         }
     }
 
     pub(crate) fn get(&self, key: RawFd) -> Option<&V> {
-        // SAFETY: !Sync, and the `&` doesn't outlive this statement.
-        let idx = (unsafe { &*UnsafeCell::raw_get(&raw const self.tree) }).find(key)?;
+        let idx = self.tree.borrow().find(key)?;
         Some(&self.pool[idx])
     }
 
     pub(crate) fn insert(&self, key: RawFd) -> Option<&V> {
         let (idx, value) = self.pool.alloc()?;
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this statement.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.tree) }).insert(key, idx);
+        self.tree.borrow_mut().insert(key, idx);
         Some(value)
     }
 
     pub(crate) fn remove(&self, key: RawFd) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this statement.
-        let idx = (unsafe { &mut *UnsafeCell::raw_get(&raw const self.tree) }).remove(key);
+        let idx = self.tree.borrow_mut().remove(key);
         self.pool.free(idx);
     }
 }

@@ -1,31 +1,27 @@
-use core::cell::UnsafeCell;
+use core::cell::RefCell;
 
 #[must_use]
-pub(crate) struct IndexedMinHeap<V, const N: usize>(UnsafeCell<Inner<V, N>>);
+pub(crate) struct IndexedMinHeap<V, const N: usize>(RefCell<Inner<V, N>>);
 
 impl<V: Ord + Copy, const N: usize> IndexedMinHeap<V, N> {
     pub(crate) const fn new() -> Self {
-        Self(UnsafeCell::new(Inner::new()))
+        Self(RefCell::new(Inner::new()))
     }
 
-    pub(crate) const fn contains(&self, idx: usize) -> bool {
-        // SAFETY: !Sync, and the `&` doesn't outlive this call.
-        (unsafe { &*UnsafeCell::raw_get(&raw const self.0) }).contains(idx)
+    pub(crate) fn contains(&self, idx: usize) -> bool {
+        self.0.borrow().contains(idx)
     }
 
     pub(crate) fn insert(&self, idx: usize, value: V) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).insert(idx, value);
+        self.0.borrow_mut().insert(idx, value);
     }
 
     pub(crate) fn remove(&self, idx: usize) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).remove(idx);
+        self.0.borrow_mut().remove(idx);
     }
 
     pub(crate) fn peek(&self) -> Option<(usize, V)> {
-        // SAFETY: !Sync, and the `&` doesn't outlive this call.
-        (unsafe { &*UnsafeCell::raw_get(&raw const self.0) }).peek()
+        self.0.borrow().peek()
     }
 }
 

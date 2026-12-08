@@ -1,26 +1,23 @@
-use core::cell::UnsafeCell;
+use core::cell::RefCell;
 
 #[must_use]
-pub(crate) struct RingBuffer<T, const N: usize>(UnsafeCell<Inner<T, N>>);
+pub(crate) struct RingBuffer<T, const N: usize>(RefCell<Inner<T, N>>);
 
 impl<T, const N: usize> RingBuffer<T, N> {
     pub(crate) const fn new() -> Self {
-        Self(UnsafeCell::new(Inner::new()))
+        Self(RefCell::new(Inner::new()))
     }
 
     pub(crate) fn push(&self, value: T) -> Result<(), T> {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).push(value)
+        self.0.borrow_mut().push(value)
     }
 
     pub(crate) fn pop(&self) -> Option<T> {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).pop()
+        self.0.borrow_mut().pop()
     }
 
     pub(crate) fn clear(&self) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).clear();
+        self.0.borrow_mut().clear();
     }
 }
 

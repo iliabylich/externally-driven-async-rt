@@ -1,7 +1,7 @@
-use core::{cell::UnsafeCell, mem};
+use core::{cell::RefCell, mem};
 
 #[must_use]
-pub(super) struct Queue<const N: usize>(UnsafeCell<Inner<N>>);
+pub(super) struct Queue<const N: usize>(RefCell<Inner<N>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -12,22 +12,19 @@ pub(super) enum Popped {
 
 impl<const N: usize> Queue<N> {
     pub(super) const fn new() -> Self {
-        Self(UnsafeCell::new(Inner::new()))
+        Self(RefCell::new(Inner::new()))
     }
 
     pub(super) fn push(&self, idx: usize) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).push(idx);
+        self.0.borrow_mut().push(idx);
     }
 
     pub(super) fn push_extra(&self) {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).push_extra();
+        self.0.borrow_mut().push_extra();
     }
 
     pub(super) fn pop(&self) -> Option<Popped> {
-        // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
-        (unsafe { &mut *UnsafeCell::raw_get(&raw const self.0) }).pop()
+        self.0.borrow_mut().pop()
     }
 }
 
