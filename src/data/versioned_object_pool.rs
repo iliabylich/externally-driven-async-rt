@@ -33,7 +33,7 @@ impl<T, const N: usize> VersionedObjectPool<T, N> {
         if version.get() != index.version {
             unreachable!("version mismatch: {} vs {}", version.get(), index.version);
         }
-        version.set(version.get().wrapping_add(1));
+        version.update(|version| version.wrapping_add(1));
         self.pool.free(index.idx());
     }
 

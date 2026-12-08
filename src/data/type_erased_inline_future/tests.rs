@@ -119,7 +119,7 @@ fn a_panicking_drop_is_not_repeated() {
 
     impl Drop for PanicsOnDrop<'_> {
         fn drop(&mut self) {
-            self.0.set(self.0.get() + 1);
+            self.0.update(|drops| drops + 1);
             panic!("the future panics on drop");
         }
     }

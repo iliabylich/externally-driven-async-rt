@@ -37,7 +37,7 @@ impl IoWaiter {
             if !ready.contains(direction) {
                 continue;
             }
-            self.ready.set(self.ready.get().with(direction));
+            self.ready.update(|ready| ready.with(direction));
             if let Some(waker) = self.waker(direction).take() {
                 waker.wake();
             }
@@ -45,7 +45,7 @@ impl IoWaiter {
     }
 
     pub(crate) fn clear(&self, direction: Direction) {
-        self.ready.set(self.ready.get().without(direction));
+        self.ready.update(|ready| ready.without(direction));
     }
 
     pub(crate) const fn ready<'w>(&'w self, token: &'w mut WaitToken) -> Ready<'w> {

@@ -59,7 +59,7 @@ mod tests {
     unsafe fn wake(ptr: *const ()) {
         // SAFETY: `ptr` comes from `counting_waker`, whose caller keeps the `Cell<u32>` alive.
         let wakes = unsafe { &*ptr.cast::<Cell<u32>>() };
-        wakes.set(wakes.get() + 1);
+        wakes.update(|wakes| wakes + 1);
     }
 
     const fn drop_waker(_: *const ()) {}
