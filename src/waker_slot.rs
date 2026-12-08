@@ -33,11 +33,10 @@ impl WakerSlot {
         drop(self.take());
     }
 
-    pub(crate) const fn is_set(&self) -> bool {
-        let waker = self.0.replace(None);
+    pub(crate) fn is_set(&self) -> bool {
+        let waker = self.0.take();
         let is_set = waker.is_some();
-        let none = self.0.replace(waker);
-        core::mem::forget(none);
+        self.0.set(waker);
         is_set
     }
 }

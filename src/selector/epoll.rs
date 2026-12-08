@@ -128,12 +128,17 @@ impl EpollSelector {
                 Err(errno) => return Err(errno),
             }
         };
-        let mut consumed = [None; EVENTS_PER_CALL];
-        for (event, slot) in buf.iter().take(len).zip(&mut consumed) {
-            *slot = self.consume(*event)?;
+        out.fill(None);
+        let mut slots = out.iter_mut();
+        for event in buf.iter().take(len) {
+            let Some(event) = self.consume(*event)? else {
+                continue;
+            };
+            let Some(slot) = slots.next() else {
+                unreachable!("epoll returned more than {EVENTS_PER_CALL} events");
+            };
+            *slot = Some(event);
         }
-        let mut translated = consumed.into_iter().flatten();
-        out.fill_with(|| translated.next());
         Ok(len == EVENTS_PER_CALL)
     }
 

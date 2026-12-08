@@ -1,5 +1,4 @@
 use core::{
-    cell::Cell,
     future::Future,
     pin::Pin,
     task::{Context, Poll, Waker},
@@ -16,8 +15,7 @@ use crate::{
 pub(crate) struct Timers<const N: usize> {
     now: fn() -> Instant,
     wakers: ObjectPool<WakerSlot, N>,
-    armed: IndexedMinHeap<(Instant, u64), N>,
-    next_seq: Cell<u64>,
+    armed: IndexedMinHeap<Instant, N>,
 }
 
 impl<const N: usize> Timers<N> {
@@ -26,7 +24,6 @@ impl<const N: usize> Timers<N> {
             now,
             wakers: ObjectPool::new([const { WakerSlot::new() }; N]),
             armed: IndexedMinHeap::new(),
-            next_seq: Cell::new(0),
         }
     }
 
@@ -36,10 +33,8 @@ impl<const N: usize> Timers<N> {
 
     fn alloc(&self, deadline: Instant, waker: &Waker) -> Result<usize, NotEnoughResources> {
         let (idx, slot) = self.wakers.alloc().ok_or(NotEnoughResources::Timers)?;
-        let seq = self.next_seq.get();
-        self.next_seq.set(seq.wrapping_add(1));
         slot.store(waker);
-        self.armed.insert(idx, (deadline, seq));
+        self.armed.insert(idx, deadline);
         Ok(idx)
     }
 
@@ -64,12 +59,12 @@ impl<const N: usize> Timers<N> {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        let (_, (deadline, _)) = self.armed.peek()?;
+        let (_, deadline) = self.armed.peek()?;
         Some(deadline)
     }
 
     pub(crate) fn take_expired(&self, now: Instant) -> Option<Waker> {
-        let (idx, (deadline, _)) = self.armed.peek()?;
+        let (idx, deadline) = self.armed.peek()?;
         if deadline > now {
             return None;
         }

@@ -85,9 +85,9 @@ impl<
         };
         if ctx.storage.tasks.run_ready() == Ran::RootFinished {
             event_loop.finish()?;
-            return Ok(event_loop);
+        } else {
+            event_loop.flush()?;
         }
-        event_loop.flush()?;
         Ok(event_loop)
     }
 
