@@ -15,27 +15,16 @@ use crate::{
 #[must_use]
 pub(crate) struct Timers<const N: usize> {
     now: fn() -> Instant,
-    pool: ObjectPool<TimerEntry, N>,
+    wakers: ObjectPool<WakerSlot, N>,
     armed: IndexedMinHeap<(Instant, u64), N>,
     next_seq: Cell<u64>,
-}
-
-#[must_use]
-struct TimerEntry {
-    waker: WakerSlot,
 }
 
 impl<const N: usize> Timers<N> {
     pub(crate) const fn new(now: fn() -> Instant) -> Self {
         Self {
             now,
-            pool: ObjectPool::new(
-                [const {
-                    TimerEntry {
-                        waker: WakerSlot::new(),
-                    }
-                }; N],
-            ),
+            wakers: ObjectPool::new([const { WakerSlot::new() }; N]),
             armed: IndexedMinHeap::new(),
             next_seq: Cell::new(0),
         }
@@ -46,10 +35,10 @@ impl<const N: usize> Timers<N> {
     }
 
     fn alloc(&self, deadline: Instant, waker: &Waker) -> Result<usize, NotEnoughResources> {
-        let (idx, timer) = self.pool.alloc().ok_or(NotEnoughResources::Timers)?;
+        let (idx, slot) = self.wakers.alloc().ok_or(NotEnoughResources::Timers)?;
         let seq = self.next_seq.get();
         self.next_seq.set(seq.wrapping_add(1));
-        timer.waker.store(waker);
+        slot.store(waker);
         self.armed.insert(idx, (deadline, seq));
         Ok(idx)
     }
@@ -63,15 +52,15 @@ impl<const N: usize> Timers<N> {
     }
 
     fn set_waker(&self, idx: usize, waker: &Waker) {
-        self.pool.get(idx).waker.store(waker);
+        self.wakers.get(idx).store(waker);
     }
 
     fn release(&self, idx: usize) {
-        self.pool.get(idx).waker.drop();
+        self.wakers.get(idx).drop();
         if self.armed.contains(idx) {
             self.armed.remove(idx);
         }
-        self.pool.free(idx);
+        self.wakers.free(idx);
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -85,8 +74,7 @@ impl<const N: usize> Timers<N> {
             return None;
         }
         self.armed.remove(idx);
-        let timer = self.pool.get(idx);
-        let Some(waker) = timer.waker.take() else {
+        let Some(waker) = self.wakers.get(idx).take() else {
             unreachable!("armed timer {idx} has no waker");
         };
         Some(waker)
