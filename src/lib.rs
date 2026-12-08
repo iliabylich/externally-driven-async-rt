@@ -26,7 +26,6 @@ mod storage;
 mod strace;
 mod tasks;
 mod time;
-mod waker_slot;
 
 pub use context::Context;
 pub use errors::{EventLoopError, NotEnoughResources, SlotWaiterTakenError};

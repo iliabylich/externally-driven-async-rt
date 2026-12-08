@@ -5,7 +5,7 @@ use core::{
     task::{Context, Poll},
 };
 
-use crate::waker_slot::WakerSlot;
+use crate::data::waker_slot::WakerSlot;
 
 #[must_use]
 pub(crate) struct Notification {

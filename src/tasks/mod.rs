@@ -14,9 +14,9 @@ use crate::{
         type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
         versioned_object_pool::VersionedObjectPool,
         wake_queue::{WakeQueue, Woken},
+        waker_slot::WakerSlot,
     },
     errors::SlotWaiterTakenError,
-    waker_slot::WakerSlot,
 };
 
 #[must_use]

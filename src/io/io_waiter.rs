@@ -8,8 +8,8 @@ use core::{
 use rustix::io::Errno;
 
 use crate::{
+    data::waker_slot::WakerSlot,
     selector::{Direction, Directions},
-    waker_slot::WakerSlot,
 };
 
 #[must_use]

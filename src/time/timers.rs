@@ -6,9 +6,8 @@ use core::{
 
 use crate::{
     NotEnoughResources,
-    data::{indexed_min_heap::IndexedMinHeap, object_pool::ObjectPool},
+    data::{indexed_min_heap::IndexedMinHeap, object_pool::ObjectPool, waker_slot::WakerSlot},
     time::Instant,
-    waker_slot::WakerSlot,
 };
 
 #[must_use]
