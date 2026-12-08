@@ -46,11 +46,11 @@ impl<const N: usize> Timers<N> {
     }
 
     fn set_waker(&self, idx: usize, waker: &Waker) {
-        self.wakers.get(idx).store(waker);
+        self.wakers[idx].store(waker);
     }
 
     fn release(&self, idx: usize) {
-        self.wakers.get(idx).drop();
+        self.wakers[idx].drop();
         if self.armed.contains(idx) {
             self.armed.remove(idx);
         }
@@ -68,7 +68,7 @@ impl<const N: usize> Timers<N> {
             return None;
         }
         self.armed.remove(idx);
-        let Some(waker) = self.wakers.get(idx).take() else {
+        let Some(waker) = self.wakers[idx].take() else {
             unreachable!("armed timer {idx} has no waker");
         };
         Some(waker)

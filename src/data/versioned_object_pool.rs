@@ -38,7 +38,7 @@ impl<T, const N: usize> VersionedObjectPool<T, N> {
     }
 
     pub(crate) fn get(&self, idx: usize) -> (VersionedIndex<T>, &T) {
-        (self.index(idx), self.pool.get(idx))
+        (self.index(idx), &self.pool[idx])
     }
 
     pub(crate) fn get_versioned(&self, index: VersionedIndex<T>) -> Option<&T> {

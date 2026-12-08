@@ -23,7 +23,7 @@ impl<V, const N: usize> FdHashMap<V, N> {
     pub(crate) fn get(&self, key: RawFd) -> Option<&V> {
         // SAFETY: !Sync, and the `&` doesn't outlive this statement.
         let idx = (unsafe { &*UnsafeCell::raw_get(&raw const self.tree) }).find(key)?;
-        Some(self.pool.get(idx))
+        Some(&self.pool[idx])
     }
 
     pub(crate) fn insert(&self, key: RawFd) -> Option<&V> {

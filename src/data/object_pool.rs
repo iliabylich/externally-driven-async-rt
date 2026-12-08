@@ -24,9 +24,13 @@ impl<T, const N: usize> ObjectPool<T, N> {
         // SAFETY: !Sync, and the `&mut` doesn't outlive this call.
         (unsafe { &mut *UnsafeCell::raw_get(&raw const self.inner) }).free(idx);
     }
+}
 
-    pub(crate) const fn get(&self, idx: usize) -> &T {
-        &self.values[idx]
+impl<T, const N: usize> core::ops::Index<usize> for ObjectPool<T, N> {
+    type Output = T;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.values[index]
     }
 }
 
@@ -93,7 +97,7 @@ mod tests {
             slot.set(value);
             Some(idx)
         };
-        let value = |idx| pool.get(idx).get();
+        let value = |idx| pool[idx].get();
 
         let a = alloc(1).unwrap();
         let b = alloc(2).unwrap();
