@@ -4,17 +4,18 @@ use core::{
     task::{Context, Poll},
 };
 
-use pin_project::pin_project;
+use pin_project_lite::pin_project;
 
 use crate::{NotEnoughResources, Sleep};
 
-/// A future returned by [`Context::timeout`](crate::Context::timeout).
-#[pin_project]
-#[must_use = "futures do nothing unless polled"]
-pub struct Timeout<'t, F> {
-    #[pin]
-    future: Option<F>,
-    sleep: Option<Sleep<'t>>,
+pin_project! {
+    /// A future returned by [`Context::timeout`](crate::Context::timeout).
+    #[must_use = "futures do nothing unless polled"]
+    pub struct Timeout<'t, F> {
+        #[pin]
+        future: Option<F>,
+        sleep: Option<Sleep<'t>>,
+    }
 }
 
 impl<'t, F> Timeout<'t, F> {

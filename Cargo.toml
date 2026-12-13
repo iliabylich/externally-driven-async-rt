@@ -11,7 +11,7 @@ authors = ["Ilya Bylich <ibylich@gmail.com>"]
 strace-like = []
 
 [dependencies]
-pin-project = "1.2"
+pin-project-lite = "0.2"
 rustix = { version = "1", default-features = false, features = [
     "event",
     "net",
