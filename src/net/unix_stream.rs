@@ -29,7 +29,7 @@ impl<'s> UnixStream<'s> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// Returns an error if a syscall fails or if all [`LoopStorageConfig::fds`](crate::LoopStorageConfig::fds) fd slots
     /// are taken.
     ///
     /// # Cancel safety

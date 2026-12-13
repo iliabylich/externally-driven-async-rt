@@ -15,7 +15,7 @@ use crate::{
 
 /// The number of elements of every kind that a [`LoopStorage`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Config {
+pub struct LoopStorageConfig {
     /// The capacity of the queue of events that [`Context::dispatch`](crate::Context::dispatch)
     /// pushes to.
     pub events: usize,
@@ -46,7 +46,7 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
 {
     /// The size of a blob that [`LoopStorage::new`] always accepts for given `config`.
     #[must_use]
-    pub const fn required_size(config: Config) -> usize {
+    pub const fn required_size(config: LoopStorageConfig) -> usize {
         Timers::required_size(config.timers)
             .saturating_add(IoWaiters::required_size(config.fds))
             .saturating_add(Tasks::<TASK_SIZE>::required_size(config.tasks))
@@ -59,7 +59,10 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     /// # Errors
     ///
     /// Returns an error if `blob` is smaller than [`LoopStorage::required_size`].
-    pub fn new(config: Config, blob: &'s mut [MaybeUninit<u8>]) -> Result<Self, BlobTooSmallError> {
+    pub fn new(
+        config: LoopStorageConfig,
+        blob: &'s mut [MaybeUninit<u8>],
+    ) -> Result<Self, BlobTooSmallError> {
         let blob = &mut Blob::new(blob);
         let timers = Timers::new(Instant::now, config.timers, blob)?;
         let io_waiters = IoWaiters::new(config.fds, blob)?;

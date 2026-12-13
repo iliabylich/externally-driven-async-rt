@@ -8,7 +8,7 @@
 use core::{net::SocketAddr, time::Duration};
 
 use externally_driven_async_rt::{
-    Config, MaybeTimedOut,
+    LoopStorageConfig, MaybeTimedOut,
     io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 const TASK_SIZE: usize = 2048;
 const ROOT_TASK_SIZE: usize = 1024;
-const CONFIG: Config = Config {
+const CONFIG: LoopStorageConfig = LoopStorageConfig {
     events: 256,
     tasks: MAX_CLIENTS + 1,
     timers: MAX_CLIENTS + 2,

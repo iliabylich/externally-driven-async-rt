@@ -30,7 +30,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// # Errors
     ///
-    /// Returns `event` back if the queue already holds [`Config::events`](crate::Config::events)
+    /// Returns `event` back if the queue already holds [`LoopStorageConfig::events`](crate::LoopStorageConfig::events)
     /// events.
     pub fn dispatch(&self, event: E) -> Result<(), E> {
         self.events.push(event)
@@ -48,7 +48,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// # Errors
     ///
-    /// Returns an error if all [`Config::tasks`](crate::Config::tasks) task slots are taken, the
+    /// Returns an error if all [`LoopStorageConfig::tasks`](crate::LoopStorageConfig::tasks) task slots are taken, the
     /// future returned by `f` is dropped without being polled then. Use
     /// [`reserve_task`](Self::reserve_task) to wait for a free slot instead.
     pub fn spawn<F, Fut>(&self, f: F) -> Result<JoinHandle<'s, TASK_SIZE, Fut>, NotEnoughResources>
@@ -70,7 +70,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// Only one task can wait for a free slot at a time. The future resolves to
     /// [`SlotWaiterTakenError`](crate::SlotWaiterTakenError) if all
-    /// [`Config::tasks`](crate::Config::tasks) slots are taken and another task already waits.
+    /// [`LoopStorageConfig::tasks`](crate::LoopStorageConfig::tasks) slots are taken and another task already waits.
     ///
     /// # Cancel safety
     ///
@@ -83,7 +83,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// # Errors
     ///
-    /// The returned future resolves to an error if all [`Config::timers`](crate::Config::timers)
+    /// The returned future resolves to an error if all [`LoopStorageConfig::timers`](crate::LoopStorageConfig::timers)
     /// timer slots are taken.
     ///
     /// # Cancel safety
@@ -98,7 +98,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// # Errors
     ///
-    /// The returned future resolves to an error if all [`Config::timers`](crate::Config::timers)
+    /// The returned future resolves to an error if all [`LoopStorageConfig::timers`](crate::LoopStorageConfig::timers)
     /// timer slots are taken.
     ///
     /// # Cancel safety

@@ -3,11 +3,11 @@ use rustix::io::Errno;
 /// An error returned if statically allocated resources are not enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotEnoughResources {
-    /// Not enough [`Config::tasks`](crate::Config::tasks)
+    /// Not enough [`LoopStorageConfig::tasks`](crate::LoopStorageConfig::tasks)
     Tasks,
-    /// Not enough [`Config::timers`](crate::Config::timers)
+    /// Not enough [`LoopStorageConfig::timers`](crate::LoopStorageConfig::timers)
     Timers,
-    /// Not enough [`Config::fds`](crate::Config::fds)
+    /// Not enough [`LoopStorageConfig::fds`](crate::LoopStorageConfig::fds)
     FDs,
 }
 
@@ -50,7 +50,7 @@ impl core::fmt::Display for BlobTooSmallError {
 impl core::error::Error for BlobTooSmallError {}
 
 /// An error returned from [`Context::reserve_task`](crate::Context::reserve_task) when all
-/// [`Config::tasks`](crate::Config::tasks) task slots are taken and another task already waits
+/// [`LoopStorageConfig::tasks`](crate::LoopStorageConfig::tasks) task slots are taken and another task already waits
 /// for a free one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotWaiterTakenError;

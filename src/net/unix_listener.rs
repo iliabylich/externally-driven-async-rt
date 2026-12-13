@@ -16,7 +16,7 @@ impl<'s> UnixListener<'s> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// Returns an error if a syscall fails or if all [`LoopStorageConfig::fds`](crate::LoopStorageConfig::fds) fd slots
     /// are taken.
     pub fn bind<E: 'static, const TASK_SIZE: usize>(
         ctx: &Context<'s, E, TASK_SIZE>,
@@ -40,7 +40,7 @@ impl<'s> UnixListener<'s> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// Returns an error if a syscall fails or if all [`LoopStorageConfig::fds`](crate::LoopStorageConfig::fds) fd slots
     /// are taken.
     ///
     /// # Cancel safety

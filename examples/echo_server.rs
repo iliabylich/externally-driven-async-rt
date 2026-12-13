@@ -9,7 +9,7 @@ use core::{net::SocketAddr, time::Duration};
 use std::os::fd::AsFd;
 
 use externally_driven_async_rt::{
-    Config,
+    LoopStorageConfig,
     io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
@@ -22,7 +22,7 @@ use rustix::{
 
 const TASK_SIZE: usize = 2048;
 const ROOT_TASK_SIZE: usize = 4096;
-const CONFIG: Config = Config {
+const CONFIG: LoopStorageConfig = LoopStorageConfig {
     events: 256,
     tasks: 5,
     timers: 4,
