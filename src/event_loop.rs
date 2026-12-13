@@ -13,18 +13,8 @@ use crate::{
 
 /// The main type, an event loop.
 #[must_use]
-pub struct EventLoop<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-    R = (),
-> {
-    ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+pub struct EventLoop<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R = ()> {
+    ctx: Context<'s, E, TASK_SIZE>,
     root: OutputKey<'s, 's, ROOT_TASK_SIZE, R>,
     state: LoopState<R>,
 }
@@ -36,17 +26,8 @@ enum LoopState<R> {
     Poisoned,
 }
 
-impl<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-    R,
-> EventLoop<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
+impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
+    EventLoop<'s, E, TASK_SIZE, ROOT_TASK_SIZE, R>
 {
     /// Creates an event loop and polls given future, along with every task it wakes, until no
     /// task is woken.
@@ -68,22 +49,23 @@ impl<
     ///    `storage` is moved or dropped.
     /// 2. The returned event loop must be dropped, not leaked (e.g. with [`core::mem::forget`]).
     pub unsafe fn new<F, Fut>(
-        storage: &'s mut LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+        storage: &'s mut LoopStorage<'s, E, TASK_SIZE, ROOT_TASK_SIZE>,
         f: F,
     ) -> Result<Self, EventLoopError>
     where
-        F: FnOnce(Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>) -> Fut,
+        F: FnOnce(Context<'s, E, TASK_SIZE>) -> Fut,
         Fut: Future<Output = R> + 's,
     {
         let selector = Selector::new()?;
-        let ctx = storage.claim(selector);
-        let root = ctx.storage.tasks.spawn_root(f(ctx));
+        let (ctx, root) = storage.claim(selector);
+        let root = root.write_future(f(ctx));
+        ctx.tasks.push_root();
         let mut event_loop = Self {
             ctx,
             root,
             state: LoopState::Running,
         };
-        if ctx.storage.tasks.run_ready() == Ran::RootFinished {
+        if ctx.tasks.run_ready(event_loop.root.future()) == Ran::RootFinished {
             event_loop.finish()?;
         } else {
             event_loop.flush()?;
@@ -134,7 +116,7 @@ impl<
             if let Poll::Ready(output) = self.drain(None)? {
                 return Ok(output);
             }
-            self.ctx.storage.events.clear();
+            self.ctx.events.clear();
         }
     }
 
@@ -156,9 +138,9 @@ impl<
     }
 
     fn finish(&mut self) -> rustix::io::Result<()> {
-        let output = self.ctx.storage.tasks.take_root_output(&self.root);
+        let output = self.root.future().take_output(&self.root);
         self.state = LoopState::Finished(output);
-        self.ctx.storage.tasks.drop_all();
+        self.ctx.tasks.drop_all();
         self.flush()
     }
 
@@ -173,7 +155,7 @@ impl<
         loop {
             self.process_selector_events(timeout)?;
             timeout = Some(Duration::ZERO);
-            match self.ctx.storage.tasks.run_ready() {
+            match self.ctx.tasks.run_ready(self.root.future()) {
                 Ran::Idle => break,
                 Ran::Progress => {}
                 Ran::RootFinished => return Ok(Poll::Ready(())),
@@ -184,18 +166,17 @@ impl<
     }
 
     fn process_selector_events(&self, mut timeout: Option<Duration>) -> rustix::io::Result<()> {
-        let storage = self.ctx.storage;
         let mut events = [None; EVENTS_PER_CALL];
         loop {
             let full = self.ctx.selector.poll(&mut events, timeout)?;
             timeout = Some(Duration::ZERO);
             for event in events.iter().map_while(|event| *event) {
                 match event {
-                    SelectorEvent::Io { fd, ready } => storage.io_waiters.wake_ready(fd, ready),
-                    SelectorEvent::Notify => storage.notification.fire(),
+                    SelectorEvent::Io { fd, ready } => self.ctx.io_waiters.wake_ready(fd, ready),
+                    SelectorEvent::Notify => self.ctx.notification.fire(),
                     SelectorEvent::Timer => {
-                        let now = storage.timers.now();
-                        while let Some(waker) = storage.timers.take_expired(now) {
+                        let now = self.ctx.timers.now();
+                        while let Some(waker) = self.ctx.timers.take_expired(now) {
                             waker.wake();
                         }
                     }
@@ -208,7 +189,7 @@ impl<
     }
 
     fn flush(&self) -> rustix::io::Result<()> {
-        let timers = &self.ctx.storage.timers;
+        let timers = self.ctx.timers;
         self.ctx
             .selector
             .flush(timers.next_deadline(), timers.now())
@@ -232,37 +213,22 @@ impl<
     ///
     /// This is the way to pass data from the event loop to the external world.
     pub fn events(&self) -> impl Iterator<Item = E> {
-        core::iter::from_fn(|| self.ctx.storage.events.pop())
+        core::iter::from_fn(|| self.ctx.events.pop())
     }
 }
 
-impl<
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-    R,
-> Drop for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
+impl<E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R> Drop
+    for EventLoop<'_, E, TASK_SIZE, ROOT_TASK_SIZE, R>
 {
     fn drop(&mut self) {
-        self.ctx.storage.tasks.drop_all();
-        self.ctx.storage.events.clear();
+        self.root.future().clear();
+        self.ctx.tasks.drop_all();
+        self.ctx.events.clear();
     }
 }
 
-impl<
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-    R,
-> AsFd for EventLoop<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>
+impl<E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R> AsFd
+    for EventLoop<'_, E, TASK_SIZE, ROOT_TASK_SIZE, R>
 {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.ctx.selector.as_fd()

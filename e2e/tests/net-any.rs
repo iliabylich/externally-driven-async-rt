@@ -1,10 +1,12 @@
-use core::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
+use core::{cell::Cell, future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 use std::{
     io::{Read, Write},
     os::unix::net,
 };
 
-use e2e::{Storage, TempPath, is_readable_now, new_local_event_loop, poll_once};
+use e2e::{
+    CONFIG, STORAGE_SIZE, Storage, TempPath, is_readable_now, new_local_event_loop, poll_once,
+};
 use externally_driven_async_rt::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::{UnixListener, UnixStream},
@@ -14,7 +16,8 @@ use externally_driven_async_rt::{
 fn an_accepted_stream_reads_data_sent_before_accept() {
     let path = TempPath::new("accept-buffered");
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut listener = UnixListener::bind(&ctx, &addr).unwrap();
         let mut client = net::UnixStream::connect(&path.0).unwrap();
@@ -38,7 +41,8 @@ fn a_write_waits_until_the_peer_drains_the_buffer() {
     let path = TempPath::new("stream-full");
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         let (_, mut tx) = stream.split();
@@ -65,7 +69,8 @@ fn both_halves_wait_on_one_stream_at_the_same_time() {
     let path = TempPath::new("stream-both-wait");
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         let (mut rx, mut tx) = stream.split();
@@ -105,7 +110,8 @@ fn a_new_stream_is_unaffected_by_a_dropped_one() {
     let path = TempPath::new("stream-reused");
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         drop(UnixStream::connect(&ctx, &addr).await.unwrap());
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
@@ -133,7 +139,8 @@ fn unread_data_does_not_keep_the_loop_readable() {
     let path = TempPath::new("stream-unread");
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         let mut hello = [0; 5];
@@ -167,7 +174,8 @@ fn a_read_wakes_with_eof_when_the_peer_closes() {
     let path = TempPath::new("stream-peer-closed");
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         stream.read(&mut [0; 1]).await
@@ -191,7 +199,8 @@ fn a_dropped_read_does_not_wake_its_task() {
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
     let polls = Cell::new(0);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         poll_once(pin!(stream.read(&mut [0; 1]))).await;

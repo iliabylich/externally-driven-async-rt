@@ -1,4 +1,5 @@
 use core::{
+    mem::MaybeUninit,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::pin,
     time::Duration,
@@ -9,7 +10,7 @@ use std::{
     thread,
 };
 
-use e2e::{FDS, Storage, new_local_event_loop, poll_once};
+use e2e::{CONFIG, FDS, STORAGE_SIZE, Storage, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{
     NotEnoughResources,
     io::{AsyncReadExt, AsyncWrite},
@@ -36,7 +37,8 @@ fn std_echo_once(listener: &std::net::TcpListener) -> std::io::Result<()> {
 fn a_stream_exchanges_data_with_a_peer() {
     let (listener, addr) = std_listener().unwrap();
     let peer = thread::spawn(move || std_echo_once(&listener));
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
         stream.write(b"hello").await.unwrap();
@@ -56,7 +58,8 @@ fn shutting_down_the_write_side_sends_eof() {
         let (mut stream, _) = listener.accept()?;
         stream.read(&mut [0; 1])
     });
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let stream = TcpStream::connect(&ctx, addr).await.unwrap();
         stream.shutdown(Shutdown::Write)
@@ -69,7 +72,8 @@ fn shutting_down_the_write_side_sends_eof() {
 #[test]
 fn a_stream_reports_its_addresses() {
     let (_listener, addr) = std_listener().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let stream = TcpStream::connect(&ctx, addr).await.unwrap();
         (
@@ -86,7 +90,8 @@ fn a_stream_reports_its_addresses() {
 
 #[test]
 fn a_listener_accepts_a_client() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut listener = TcpListener::bind(&ctx, LOCALHOST).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -103,7 +108,8 @@ fn a_listener_accepts_a_client() {
 
 #[test]
 fn accepting_a_client_that_already_disconnected_does_not_fail() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut listener = TcpListener::bind(&ctx, LOCALHOST).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -126,7 +132,8 @@ fn accepting_a_client_that_already_disconnected_does_not_fail() {
 
 #[test]
 fn connecting_to_a_closed_port_fails() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let addr = TcpListener::bind(&ctx, LOCALHOST)
             .unwrap()
@@ -145,7 +152,8 @@ fn connecting_to_a_closed_port_fails() {
 fn one_half_writes_while_the_other_half_waits_for_data() {
     let (listener, addr) = std_listener().unwrap();
     let peer = thread::spawn(move || std_echo_once(&listener));
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
         let (mut rx, mut tx) = stream.split();
@@ -166,7 +174,8 @@ fn one_half_writes_while_the_other_half_waits_for_data() {
 #[test]
 fn try_read_before_any_data_returns_again() {
     let (_listener, addr) = std_listener().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
         let (rx, _) = stream.split();
@@ -180,7 +189,8 @@ fn try_read_before_any_data_returns_again() {
 fn readiness_then_try_io_exchanges_data() {
     let (listener, addr) = std_listener().unwrap();
     let peer = thread::spawn(move || std_echo_once(&listener));
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = TcpStream::connect(&ctx, addr).await.unwrap();
         let (mut rx, mut tx) = stream.split();
@@ -203,7 +213,8 @@ fn readiness_then_try_io_exchanges_data() {
 #[test]
 fn a_listener_binds_to_ipv6() {
     let localhost = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let listener = TcpListener::bind(&ctx, localhost).unwrap();
         listener.local_addr().unwrap().is_ipv6()
@@ -214,7 +225,8 @@ fn a_listener_binds_to_ipv6() {
 
 #[test]
 fn opening_more_than_fds_sockets_fails_until_one_is_dropped() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let [first, _rest @ ..] =
             core::array::from_fn::<_, FDS, _>(|_| TcpListener::bind(&ctx, LOCALHOST).unwrap());
@@ -231,7 +243,8 @@ fn opening_more_than_fds_sockets_fails_until_one_is_dropped() {
 #[test]
 fn keepalive_can_be_set_on_a_connected_stream() {
     let (_listener, addr) = std_listener().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let stream = TcpStream::connect(&ctx, addr).await.unwrap();
         stream.set_keepalive(Duration::from_secs(1), Duration::from_secs(1), 2)

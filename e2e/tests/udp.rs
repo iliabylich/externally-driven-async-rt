@@ -1,10 +1,11 @@
 use core::{
+    mem::MaybeUninit,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 use std::thread;
 
-use e2e::{FDS, Storage, new_local_event_loop};
+use e2e::{CONFIG, FDS, STORAGE_SIZE, Storage, new_local_event_loop};
 use externally_driven_async_rt::{
     NotEnoughResources,
     net::{NetError, UdpSocket},
@@ -29,7 +30,8 @@ fn std_echo_once(socket: &std::net::UdpSocket) -> std::io::Result<()> {
 
 #[test]
 fn a_bound_socket_gets_a_port() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
         socket.local_addr().unwrap().port() != 0
@@ -42,7 +44,8 @@ fn a_bound_socket_gets_a_port() {
 fn send_to_and_recv_from_exchange_datagrams_with_a_peer() {
     let (peer, peer_addr) = std_socket().unwrap();
     let echo = thread::spawn(move || std_echo_once(&peer));
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
         socket.send_to(b"hello", peer_addr).await.unwrap();
@@ -59,7 +62,8 @@ fn send_to_and_recv_from_exchange_datagrams_with_a_peer() {
 fn a_connected_socket_sends_and_receives() {
     let (peer, peer_addr) = std_socket().unwrap();
     let echo = thread::spawn(move || std_echo_once(&peer));
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
         socket.connect(peer_addr).unwrap();
@@ -76,7 +80,8 @@ fn a_connected_socket_sends_and_receives() {
 #[test]
 fn recv_on_a_socket_connected_to_a_closed_port_fails() {
     let (_, closed) = std_socket().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
         socket.connect(closed).unwrap();
@@ -93,7 +98,8 @@ fn recv_on_a_socket_connected_to_a_closed_port_fails() {
 #[test]
 fn recv_from_on_a_socket_connected_to_a_closed_port_fails() {
     let (_, closed) = std_socket().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UdpSocket::bind(&ctx, LOCALHOST).unwrap();
         socket.connect(closed).unwrap();
@@ -109,7 +115,8 @@ fn recv_from_on_a_socket_connected_to_a_closed_port_fails() {
 
 #[test]
 fn binding_more_than_fds_sockets_fails() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held =
             core::array::from_fn::<_, FDS, _>(|_| UdpSocket::bind(&ctx, LOCALHOST).unwrap());

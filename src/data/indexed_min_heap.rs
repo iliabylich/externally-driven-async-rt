@@ -1,11 +1,18 @@
 use core::cell::RefCell;
 
-#[must_use]
-pub(crate) struct IndexedMinHeap<V, const N: usize>(RefCell<Inner<V, N>>);
+use super::blob::Blob;
+use crate::BlobTooSmallError;
 
-impl<V: Ord + Copy, const N: usize> IndexedMinHeap<V, N> {
-    pub(crate) const fn new() -> Self {
-        Self(RefCell::new(Inner::new()))
+#[must_use]
+pub(crate) struct IndexedMinHeap<'b, V>(RefCell<Inner<'b, V>>);
+
+impl<'b, V: Ord + Copy> IndexedMinHeap<'b, V> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        Inner::<V>::required_size(capacity)
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        Ok(Self(RefCell::new(Inner::new(capacity, blob)?)))
     }
 
     pub(crate) fn contains(&self, idx: usize) -> bool {
@@ -26,21 +33,31 @@ impl<V: Ord + Copy, const N: usize> IndexedMinHeap<V, N> {
 }
 
 #[must_use]
-struct Inner<V, const N: usize> {
+struct Inner<'b, V> {
     len: usize,
-    values: [Option<V>; N],
-    heap_idx_to_external_idx: [usize; N],
-    external_idx_to_heap_idx: [Option<usize>; N],
+    values: &'b mut [Option<V>],
+    heap_idx_to_external_idx: &'b mut [usize],
+    external_idx_to_heap_idx: &'b mut [Option<usize>],
 }
 
-impl<V: Ord + Copy, const N: usize> Inner<V, N> {
-    const fn new() -> Self {
-        Self {
+impl<'b, V: Ord + Copy> Inner<'b, V> {
+    const fn required_size(capacity: usize) -> usize {
+        0usize
+            .saturating_add(Blob::required_size::<Option<V>>(capacity))
+            .saturating_add(Blob::required_size::<usize>(capacity))
+            .saturating_add(Blob::required_size::<Option<usize>>(capacity))
+    }
+
+    fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        let values = blob.alloc::<Option<V>>(capacity)?;
+        let heap_idx_to_external_idx = blob.alloc::<usize>(capacity)?;
+        let external_idx_to_heap_idx = blob.alloc::<Option<usize>>(capacity)?;
+        Ok(Self {
             len: 0,
-            values: [None; N],
-            heap_idx_to_external_idx: [0; N],
-            external_idx_to_heap_idx: [None; N],
-        }
+            values,
+            heap_idx_to_external_idx,
+            external_idx_to_heap_idx,
+        })
     }
 
     fn value_at(&self, heap_idx: usize) -> V {
@@ -133,10 +150,15 @@ impl<V: Ord + Copy, const N: usize> Inner<V, N> {
 #[cfg(test)]
 mod tests {
     use super::IndexedMinHeap;
+    use crate::data::blob::Blob;
+    use core::mem::MaybeUninit;
+
+    const SIZE: usize = IndexedMinHeap::<u8>::required_size(7);
 
     #[test]
     fn full_test() {
-        let heap = IndexedMinHeap::<u8, 7>::new();
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let heap = IndexedMinHeap::<u8>::new(7, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(heap.peek(), None);
         assert!(!heap.contains(0));
 

@@ -1,4 +1,4 @@
-use core::pin::pin;
+use core::{mem::MaybeUninit, pin::pin};
 use std::{
     io::{Read, Write},
     os::unix::net,
@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 
-use e2e::{Storage, TempPath, new_local_event_loop, poll_once};
+use e2e::{CONFIG, STORAGE_SIZE, Storage, TempPath, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{
     io::{AsyncReadExt, AsyncWrite},
     net::{NetError, UnixDatagram, UnixListener, UnixStream},
@@ -33,7 +33,8 @@ fn a_stream_exchanges_data_with_a_peer() {
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let peer = thread::spawn(move || std_echo_once(&listener));
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         stream.write(b"hello").await.unwrap();
@@ -55,7 +56,8 @@ fn shutting_down_the_write_side_sends_eof() {
         stream.read(&mut [0; 1])
     });
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         stream.shutdown(Shutdown::Write)
@@ -70,7 +72,8 @@ fn a_stream_reports_its_peer_address() {
     let path = TempPath::new("stream-peer");
     let _listener = net::UnixListener::bind(&path.0).unwrap();
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         path_of(&stream.peer_addr().unwrap()).to_vec()
@@ -83,7 +86,8 @@ fn a_stream_reports_its_peer_address() {
 fn connecting_to_a_missing_path_fails() {
     let path = TempPath::new("missing");
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         UnixStream::connect(&ctx, &addr).await.err()
     })
@@ -97,7 +101,8 @@ fn one_half_writes_while_the_other_half_waits_for_data() {
     let listener = net::UnixListener::bind(&path.0).unwrap();
     let peer = thread::spawn(move || std_echo_once(&listener));
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut stream = UnixStream::connect(&ctx, &addr).await.unwrap();
         let (mut rx, mut tx) = stream.split();
@@ -119,7 +124,8 @@ fn one_half_writes_while_the_other_half_waits_for_data() {
 fn a_listener_reports_its_address() {
     let path = TempPath::new("listener-addr");
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let listener = UnixListener::bind(&ctx, &addr).unwrap();
         path_of(&listener.local_addr().unwrap()).to_vec()
@@ -133,7 +139,8 @@ fn a_listener_accepts_a_client_with_an_unnamed_address() {
     let path = TempPath::new("listener-accept");
     let addr = path.addr().unwrap();
     let client_path = path.0.clone();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut listener = UnixListener::bind(&ctx, &addr).unwrap();
         let client = thread::spawn(move || {
@@ -157,7 +164,8 @@ fn accepting_a_client_that_already_disconnected_does_not_fail() {
     let path = TempPath::new("listener-disconnected");
     let addr = path.addr().unwrap();
     let client_path = path.0.clone();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut listener = UnixListener::bind(&ctx, &addr).unwrap();
         let (connected, both_connected) = mpsc::channel();
@@ -181,7 +189,8 @@ fn accepting_a_client_that_already_disconnected_does_not_fail() {
 fn a_datagram_socket_reports_its_address() {
     let path = TempPath::new("dgram-addr");
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let socket = UnixDatagram::bind(&ctx, &addr).unwrap();
         path_of(&socket.local_addr().unwrap()).to_vec()
@@ -202,7 +211,8 @@ fn send_to_and_recv_from_exchange_datagrams_with_a_peer() {
         peer.send_to(&buf, from)
     });
     let (ours_addr, theirs_addr) = (ours.addr().unwrap(), theirs.addr().unwrap());
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UnixDatagram::bind(&ctx, &ours_addr).unwrap();
         socket.send_to(b"hello", &theirs_addr).await.unwrap();
@@ -230,7 +240,8 @@ fn a_connected_datagram_socket_sends_and_receives() {
         peer.send_to(&buf, ours_path)
     });
     let (ours_addr, theirs_addr) = (ours.addr().unwrap(), theirs.addr().unwrap());
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UnixDatagram::bind(&ctx, &ours_addr).unwrap();
         socket.connect(&theirs_addr).unwrap();
@@ -248,7 +259,8 @@ fn a_connected_datagram_socket_sends_and_receives() {
 fn an_unbound_datagram_sender_has_an_unnamed_address() {
     let path = TempPath::new("dgram-unbound");
     let addr = path.addr().unwrap();
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut bound = UnixDatagram::bind(&ctx, &addr).unwrap();
         let mut unbound = UnixDatagram::unbound(&ctx).unwrap();

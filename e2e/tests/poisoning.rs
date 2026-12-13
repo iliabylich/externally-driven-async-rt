@@ -1,6 +1,7 @@
 use core::{
     cell::Cell,
     future::Future,
+    mem::MaybeUninit,
     panic::AssertUnwindSafe,
     pin::Pin,
     task::{Context, Poll, Waker},
@@ -8,12 +9,13 @@ use core::{
 
 use std::panic::catch_unwind;
 
-use e2e::{Storage, new_local_event_loop};
+use e2e::{CONFIG, STORAGE_SIZE, Storage, new_local_event_loop};
 use externally_driven_async_rt::EventLoopError;
 
 #[test]
 fn a_panicking_drain_poisons_the_loop() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.notified().await;
         panic!("the root panics");
@@ -60,7 +62,9 @@ fn dropping_a_poisoned_loop_drops_the_panicked_future() {
         }
     }
 
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let dropped = Cell::new(false);
     let waker = Cell::new(None);
     let mut event_loop = new_local_event_loop(&mut storage, |_| PanicsOnSecondPoll {
@@ -98,7 +102,9 @@ fn a_task_future_that_panics_in_drop_is_dropped_once() {
         }
     }
 
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let drops = Cell::new(0);
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.notified().await;

@@ -28,14 +28,16 @@ pub(super) enum Slot {
     Free,
 }
 
-impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
-    pub(super) const fn new() -> Self {
+impl<const SIZE: usize> Default for PoolTask<'_, SIZE> {
+    fn default() -> Self {
         Self {
             future: TypeErasedInlineFuture::empty(),
             join: Cell::new(JoinState::Attached),
         }
     }
+}
 
+impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
     pub(super) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
     where
         Fut: Future + 's,

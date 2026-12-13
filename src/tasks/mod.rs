@@ -9,8 +9,9 @@ use core::{
 use self::pool_task::{PoolTask, Slot, TaskId};
 pub use self::task_reservation::TaskReservation;
 use crate::{
-    Context, NotEnoughResources,
+    BlobTooSmallError, Context, NotEnoughResources,
     data::{
+        blob::Blob,
         type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
         versioned_object_pool::VersionedObjectPool,
         wake_queue::{WakeQueue, WakeTaskId},
@@ -20,34 +21,40 @@ use crate::{
 };
 
 #[must_use]
-pub(crate) struct Tasks<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
-{
-    pool: VersionedObjectPool<PoolTask<'s, TASK_SIZE>, TASKS>,
-    queue: WakeQueue<TASKS>,
-    root: TypeErasedInlineFuture<'s, ROOT_TASK_SIZE>,
+pub(crate) struct Tasks<'s, const TASK_SIZE: usize> {
+    pool: VersionedObjectPool<'s, PoolTask<'s, TASK_SIZE>>,
+    queue: WakeQueue<'s>,
     slot_waiter: WakerSlot,
 }
 
-impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
-    Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>
-{
-    pub(crate) const fn new() -> Self {
-        Self {
-            pool: VersionedObjectPool::new([const { PoolTask::new() }; TASKS]),
-            queue: WakeQueue::new(),
-            root: TypeErasedInlineFuture::empty(),
-            slot_waiter: WakerSlot::new(),
-        }
+impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        0usize
+            .saturating_add(VersionedObjectPool::<PoolTask<TASK_SIZE>>::required_size(
+                capacity,
+            ))
+            .saturating_add(WakeQueue::required_size(capacity))
     }
 
-    pub(crate) fn claim(&self) {
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'s>) -> Result<Self, BlobTooSmallError> {
+        let pool = VersionedObjectPool::new(capacity, blob)?;
+        let queue = WakeQueue::new(capacity, blob)?;
+        let tasks = Self {
+            pool,
+            queue,
+            slot_waiter: WakerSlot::new(),
+        };
+        Ok(tasks)
+    }
+
+    pub(crate) fn claim(&'s self) {
         self.queue.claim();
     }
 
     pub(crate) fn spawn<Fut>(
         &'s self,
         future: Fut,
-    ) -> Result<JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
+    ) -> Result<JoinHandle<'s, TASK_SIZE, Fut>, NotEnoughResources>
     where
         Fut: Future + 's,
     {
@@ -55,16 +62,8 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         Ok(self.spawn_reserved(id, entry, future))
     }
 
-    pub(crate) fn spawn_root<Fut>(
-        &self,
-        future: Fut,
-    ) -> OutputKey<'_, 's, ROOT_TASK_SIZE, Fut::Output>
-    where
-        Fut: Future + 's,
-    {
-        let key = self.root.write_future(future);
+    pub(crate) fn push_root(&self) {
         self.queue.push(WakeTaskId::Root);
-        key
     }
 
     fn spawn_reserved<Fut>(
@@ -72,7 +71,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         id: TaskId<'s, TASK_SIZE>,
         entry: &'s PoolTask<'s, TASK_SIZE>,
         future: Fut,
-    ) -> JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
+    ) -> JoinHandle<'s, TASK_SIZE, Fut>
     where
         Fut: Future + 's,
     {
@@ -101,13 +100,16 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         }
     }
 
-    pub(crate) fn run_ready(&self) -> Ran {
+    pub(crate) fn run_ready<const ROOT_SIZE: usize>(
+        &self,
+        root: &TypeErasedInlineFuture<'s, ROOT_SIZE>,
+    ) -> Ran {
         let mut ran = Ran::Idle;
         loop {
             match self.queue.pop() {
                 None => return ran,
                 Some(WakeTaskId::Root) => {
-                    if self.run_root().is_ready() {
+                    if self.run_root(root).is_ready() {
                         return Ran::RootFinished;
                     }
                 }
@@ -117,14 +119,13 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
         }
     }
 
-    fn run_root(&self) -> Poll<()> {
-        self.root.poll(&mut task::Context::from_waker(
+    fn run_root<const ROOT_SIZE: usize>(
+        &self,
+        root: &TypeErasedInlineFuture<'s, ROOT_SIZE>,
+    ) -> Poll<()> {
+        root.poll(&mut task::Context::from_waker(
             &self.queue.waker(WakeTaskId::Root),
         ))
-    }
-
-    pub(crate) fn take_root_output<T>(&self, key: &OutputKey<'_, 's, ROOT_TASK_SIZE, T>) -> T {
-        self.root.take_output(key)
     }
 
     fn run_task(&self, idx: usize) {
@@ -136,8 +137,7 @@ impl<'s, const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize
     }
 
     pub(crate) fn drop_all(&self) {
-        self.root.clear();
-        for idx in 0..TASKS {
+        for idx in 0..self.pool.len() {
             let (id, entry) = self.pool.get(idx);
             if entry.has_task() {
                 self.free(id, entry);
@@ -156,34 +156,13 @@ pub(crate) enum Ran {
 
 /// A future returned by [`Context::reserve_task`](crate::Context::reserve_task).
 #[must_use = "futures do nothing unless polled"]
-pub struct Reserve<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> {
-    ctx: Option<Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>>,
+pub struct Reserve<'s, E: 'static, const TASK_SIZE: usize> {
+    ctx: Option<Context<'s, E, TASK_SIZE>>,
     waiting: bool,
 }
 
-impl<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Reserve<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
-    pub(crate) const fn new(
-        ctx: Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-    ) -> Self {
+impl<'s, E: 'static, const TASK_SIZE: usize> Reserve<'s, E, TASK_SIZE> {
+    pub(crate) const fn new(ctx: Context<'s, E, TASK_SIZE>) -> Self {
         Self {
             ctx: Some(ctx),
             waiting: false,
@@ -191,28 +170,15 @@ impl<
     }
 }
 
-impl<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Future for Reserve<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
-    type Output = Result<
-        TaskReservation<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
-        SlotWaiterTakenError,
-    >;
+impl<'s, E: 'static, const TASK_SIZE: usize> Future for Reserve<'s, E, TASK_SIZE> {
+    type Output = Result<TaskReservation<'s, E, TASK_SIZE>, SlotWaiterTakenError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         let Some(ctx) = this.ctx else {
             unreachable!("a finished reserve can't be polled again");
         };
-        let tasks = &ctx.storage.tasks;
+        let tasks = ctx.tasks;
         if let Some((id, entry)) = tasks.pool.alloc() {
             if this.waiting {
                 tasks.slot_waiter.drop();
@@ -230,21 +196,12 @@ impl<
     }
 }
 
-impl<
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Drop for Reserve<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
+impl<E: 'static, const TASK_SIZE: usize> Drop for Reserve<'_, E, TASK_SIZE> {
     fn drop(&mut self) {
         if let Some(ctx) = self.ctx
             && self.waiting
         {
-            ctx.storage.tasks.slot_waiter.drop();
+            ctx.tasks.slot_waiter.drop();
         }
     }
 }
@@ -252,21 +209,13 @@ impl<
 /// A future returned by [`Context::spawn`](crate::Context::spawn) and
 /// [`TaskReservation::spawn`], resolves to the output of the task.
 #[must_use]
-pub struct JoinHandle<
-    's,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    Fut: Future,
-> {
-    tasks: &'s Tasks<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE>,
+pub struct JoinHandle<'s, const TASK_SIZE: usize, Fut: Future> {
+    tasks: &'s Tasks<'s, TASK_SIZE>,
     id: TaskId<'s, TASK_SIZE>,
     output: OutputKey<'s, 's, TASK_SIZE, Fut::Output>,
 }
 
-impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fut: Future> Future
-    for JoinHandle<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
-{
+impl<const TASK_SIZE: usize, Fut: Future> Future for JoinHandle<'_, TASK_SIZE, Fut> {
     type Output = Fut::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Fut::Output> {
@@ -279,9 +228,7 @@ impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fu
     }
 }
 
-impl<const TASKS: usize, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, Fut: Future> Drop
-    for JoinHandle<'_, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>
-{
+impl<const TASK_SIZE: usize, Fut: Future> Drop for JoinHandle<'_, TASK_SIZE, Fut> {
     fn drop(&mut self) {
         self.tasks.drop_join(self.id);
     }

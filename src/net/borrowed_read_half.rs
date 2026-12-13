@@ -4,13 +4,13 @@ use super::{NetError, socket::Socket};
 
 /// Read half of a TCP/Unix stream.
 #[must_use]
-pub struct BorrowedReadHalf<'a, 's, const FDS: usize> {
-    socket: &'a Socket<'s, FDS>,
+pub struct BorrowedReadHalf<'a, 's> {
+    socket: &'a Socket<'s>,
     token: &'a mut WaitToken,
 }
 
-impl<'a, 's, const FDS: usize> BorrowedReadHalf<'a, 's, FDS> {
-    pub(super) const fn new(socket: &'a Socket<'s, FDS>, token: &'a mut WaitToken) -> Self {
+impl<'a, 's> BorrowedReadHalf<'a, 's> {
+    pub(super) const fn new(socket: &'a Socket<'s>, token: &'a mut WaitToken) -> Self {
         Self { socket, token }
     }
 
@@ -39,7 +39,7 @@ impl<'a, 's, const FDS: usize> BorrowedReadHalf<'a, 's, FDS> {
     }
 }
 
-impl<const FDS: usize> AsyncRead for BorrowedReadHalf<'_, '_, FDS> {
+impl AsyncRead for BorrowedReadHalf<'_, '_> {
     type Error = NetError;
 
     fn read<'a>(&'a mut self, buf: &'a mut [u8]) -> impl Future<Output = Result<usize, NetError>> {

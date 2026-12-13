@@ -1,7 +1,10 @@
 use core::{cell::RefCell, mem};
 
+use super::blob::Blob;
+use crate::BlobTooSmallError;
+
 #[must_use]
-pub(super) struct Queue<const N: usize>(RefCell<Inner<N>>);
+pub(super) struct Queue<'b>(RefCell<Inner<'b>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -10,9 +13,13 @@ pub(super) enum Popped {
     Extra,
 }
 
-impl<const N: usize> Queue<N> {
-    pub(super) const fn new() -> Self {
-        Self(RefCell::new(Inner::new()))
+impl<'b> Queue<'b> {
+    pub(super) const fn required_size(capacity: usize) -> usize {
+        Inner::required_size(capacity)
+    }
+
+    pub(super) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        Ok(Self(RefCell::new(Inner::new(capacity, blob)?)))
     }
 
     pub(super) fn push(&self, idx: usize) {
@@ -29,47 +36,55 @@ impl<const N: usize> Queue<N> {
 }
 
 #[must_use]
-struct Inner<const N: usize> {
+struct Inner<'b> {
     head: Option<usize>,
     tail: Option<usize>,
-    links: [LinkState; N],
+    links: &'b mut [LinkState],
     extra: LinkState,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum LinkState {
+    #[default]
     Idle,
     Queued(Option<usize>),
 }
 
-impl<const N: usize> Inner<N> {
-    const EXTRA: usize = N;
+impl<'b> Inner<'b> {
+    const fn required_size(capacity: usize) -> usize {
+        Blob::required_size::<LinkState>(capacity)
+    }
 
-    const fn new() -> Self {
-        Self {
+    fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        let links = blob.alloc::<LinkState>(capacity)?;
+        Ok(Inner {
             head: None,
             tail: None,
-            links: [LinkState::Idle; N],
+            links,
             extra: LinkState::Idle,
-        }
+        })
+    }
+
+    const fn extra_idx(&self) -> usize {
+        self.links.len()
     }
 
     const fn link(&mut self, idx: usize) -> &mut LinkState {
-        if idx == Self::EXTRA {
+        if idx == self.extra_idx() {
             return &mut self.extra;
         }
         &mut self.links[idx]
     }
 
     fn push(&mut self, idx: usize) {
-        if idx >= N {
+        if idx >= self.links.len() {
             unreachable!("slot {idx} is out of bounds");
         }
         self.enqueue(idx);
     }
 
     const fn push_extra(&mut self) {
-        self.enqueue(Self::EXTRA);
+        self.enqueue(self.extra_idx());
     }
 
     const fn enqueue(&mut self, idx: usize) {
@@ -94,7 +109,7 @@ impl<const N: usize> Inner<N> {
         if next.is_none() {
             self.tail = None;
         }
-        if idx == Self::EXTRA {
+        if idx == self.extra_idx() {
             return Some(Popped::Extra);
         }
         Some(Popped::Slot(idx))
@@ -104,10 +119,15 @@ impl<const N: usize> Inner<N> {
 #[cfg(test)]
 mod tests {
     use super::{Popped, Queue};
+    use crate::data::blob::Blob;
+    use core::mem::MaybeUninit;
+
+    const SIZE: usize = Queue::required_size(3);
 
     #[test]
     fn test_full() {
-        let queue = Queue::<3>::new();
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let queue = Queue::new(3, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(queue.pop(), None);
 
         queue.push(2);

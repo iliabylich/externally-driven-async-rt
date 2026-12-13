@@ -5,25 +5,37 @@ use core::{
 };
 
 use crate::{
-    NotEnoughResources,
-    data::{indexed_min_heap::IndexedMinHeap, object_pool::ObjectPool, waker_slot::WakerSlot},
+    BlobTooSmallError, NotEnoughResources,
+    data::{
+        blob::Blob, indexed_min_heap::IndexedMinHeap, object_pool::ObjectPool,
+        waker_slot::WakerSlot,
+    },
     time::Instant,
 };
 
 #[must_use]
-pub(crate) struct Timers<const N: usize> {
+pub(crate) struct Timers<'s> {
     now: fn() -> Instant,
-    wakers: ObjectPool<WakerSlot, N>,
-    armed: IndexedMinHeap<Instant, N>,
+    wakers: ObjectPool<'s, WakerSlot>,
+    armed: IndexedMinHeap<'s, Instant>,
 }
 
-impl<const N: usize> Timers<N> {
-    pub(crate) const fn new(now: fn() -> Instant) -> Self {
-        Self {
-            now,
-            wakers: ObjectPool::new([const { WakerSlot::new() }; N]),
-            armed: IndexedMinHeap::new(),
-        }
+impl<'s> Timers<'s> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        0usize
+            .saturating_add(ObjectPool::<WakerSlot>::required_size(capacity))
+            .saturating_add(IndexedMinHeap::<Instant>::required_size(capacity))
+    }
+
+    pub(crate) fn new(
+        now: fn() -> Instant,
+        capacity: usize,
+        blob: &mut Blob<'s>,
+    ) -> Result<Self, BlobTooSmallError> {
+        let wakers = ObjectPool::new(capacity, blob)?;
+        let armed = IndexedMinHeap::new(capacity, blob)?;
+        let timers = Self { now, wakers, armed };
+        Ok(timers)
     }
 
     pub(crate) fn now(&self) -> Instant {
@@ -37,7 +49,7 @@ impl<const N: usize> Timers<N> {
         Ok(idx)
     }
 
-    pub(crate) const fn sleep_until(&self, deadline: Instant) -> Sleep<'_, N> {
+    pub(crate) const fn sleep_until(&'s self, deadline: Instant) -> Sleep<'s> {
         Sleep {
             timers: Some(self),
             deadline,
@@ -77,13 +89,13 @@ impl<const N: usize> Timers<N> {
 
 /// A future returned by [`Context::sleep`](crate::Context::sleep).
 #[must_use = "futures do nothing unless polled"]
-pub struct Sleep<'t, const N: usize> {
-    timers: Option<&'t Timers<N>>,
+pub struct Sleep<'t> {
+    timers: Option<&'t Timers<'t>>,
     deadline: Instant,
     idx: Option<usize>,
 }
 
-impl<const N: usize> Future for Sleep<'_, N> {
+impl Future for Sleep<'_> {
     type Output = Result<(), NotEnoughResources>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -115,7 +127,7 @@ impl<const N: usize> Future for Sleep<'_, N> {
     }
 }
 
-impl<const N: usize> Drop for Sleep<'_, N> {
+impl Drop for Sleep<'_> {
     fn drop(&mut self) {
         if let Some(timers) = self.timers
             && let Some(idx) = self.idx

@@ -13,6 +13,12 @@ impl WakerImpl for Waker {
 #[must_use]
 pub(crate) struct WakerSlot<W: WakerImpl = Waker>(Cell<Option<W>>);
 
+impl<W: WakerImpl> Default for WakerSlot<W> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<W: WakerImpl> WakerSlot<W> {
     pub(crate) const fn new() -> Self {
         Self(Cell::new(None))

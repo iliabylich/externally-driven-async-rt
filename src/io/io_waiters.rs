@@ -3,22 +3,25 @@ use rustix::fd::{AsRawFd, BorrowedFd, RawFd};
 use super::IoWaiter;
 
 use crate::{
-    NotEnoughResources,
-    data::fd_hash_map::FdHashMap,
+    BlobTooSmallError, NotEnoughResources,
+    data::{blob::Blob, fd_hash_map::FdHashMap},
     net::NetError,
     selector::{Directions, Selector},
 };
 
 #[must_use]
-pub(crate) struct IoWaiters<const N: usize> {
-    map: FdHashMap<IoWaiter, N>,
+pub(crate) struct IoWaiters<'s> {
+    map: FdHashMap<'s, IoWaiter>,
 }
 
-impl<const N: usize> IoWaiters<N> {
-    pub(crate) const fn new() -> Self {
-        Self {
-            map: FdHashMap::new([const { IoWaiter::new() }; N]),
-        }
+impl<'s> IoWaiters<'s> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        FdHashMap::<IoWaiter>::required_size(capacity)
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'s>) -> Result<Self, BlobTooSmallError> {
+        let map = FdHashMap::new(capacity, blob)?;
+        Ok(Self { map })
     }
 
     pub(crate) fn register(

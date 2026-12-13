@@ -11,14 +11,14 @@ use crate::{NotEnoughResources, Sleep};
 /// A future returned by [`Context::timeout`](crate::Context::timeout).
 #[pin_project]
 #[must_use = "futures do nothing unless polled"]
-pub struct Timeout<'t, F, const N: usize> {
+pub struct Timeout<'t, F> {
     #[pin]
     future: Option<F>,
-    sleep: Option<Sleep<'t, N>>,
+    sleep: Option<Sleep<'t>>,
 }
 
-impl<'t, F, const N: usize> Timeout<'t, F, N> {
-    pub(crate) const fn new(future: F, sleep: Sleep<'t, N>) -> Self {
+impl<'t, F> Timeout<'t, F> {
+    pub(crate) const fn new(future: F, sleep: Sleep<'t>) -> Self {
         Self {
             future: Some(future),
             sleep: Some(sleep),
@@ -26,7 +26,7 @@ impl<'t, F, const N: usize> Timeout<'t, F, N> {
     }
 }
 
-impl<F: Future, const N: usize> Future for Timeout<'_, F, N> {
+impl<F: Future> Future for Timeout<'_, F> {
     type Output = Result<MaybeTimedOut<F::Output>, NotEnoughResources>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {

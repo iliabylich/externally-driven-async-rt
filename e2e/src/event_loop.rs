@@ -1,4 +1,4 @@
-use externally_driven_async_rt::{Context, EventLoop, EventLoopError, LoopStorage};
+use externally_driven_async_rt::{Config, Context, EventLoop, EventLoopError, LoopStorage};
 
 pub type Event = u32;
 pub const EVENTS: usize = 4;
@@ -7,13 +7,17 @@ pub const TASK_SIZE: usize = 1024;
 pub const ROOT_TASK_SIZE: usize = 4096;
 pub const TIMERS: usize = 4;
 pub const FDS: usize = 4;
+pub const CONFIG: Config = Config {
+    events: EVENTS,
+    tasks: TASKS,
+    timers: TIMERS,
+    fds: FDS,
+};
 
-pub type Storage<'s> =
-    LoopStorage<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
-pub type Loop<'s, R = ()> =
-    EventLoop<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS, R>;
-pub type LoopContext<'s> =
-    Context<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
+pub type Storage<'s> = LoopStorage<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
+pub const STORAGE_SIZE: usize = Storage::required_size(CONFIG);
+pub type Loop<'s, R = ()> = EventLoop<'s, Event, TASK_SIZE, ROOT_TASK_SIZE, R>;
+pub type LoopContext<'s> = Context<'s, Event, TASK_SIZE>;
 
 /// # Errors
 ///

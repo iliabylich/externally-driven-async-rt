@@ -2,22 +2,33 @@ use core::cell::RefCell;
 
 use rustix::fd::RawFd;
 
-use super::object_pool::ObjectPool;
+use super::{blob::Blob, object_pool::ObjectPool};
+use crate::BlobTooSmallError;
 
 const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
 
 #[must_use]
-pub(crate) struct FdHashMap<V, const N: usize> {
-    tree: RefCell<FdTree<N>>,
-    pool: ObjectPool<V, N>,
+pub(crate) struct FdHashMap<'b, V> {
+    tree: RefCell<FdTree<'b>>,
+    pool: ObjectPool<'b, V>,
 }
 
-impl<V, const N: usize> FdHashMap<V, N> {
-    pub(crate) const fn new(values: [V; N]) -> Self {
-        Self {
-            tree: RefCell::new(FdTree::new()),
-            pool: ObjectPool::new(values),
-        }
+impl<'b, V> FdHashMap<'b, V> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        FdTree::required_size(capacity).saturating_add(ObjectPool::<V>::required_size(capacity))
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError>
+    where
+        V: Default,
+    {
+        let tree = FdTree::new(capacity, blob)?;
+        let pool = ObjectPool::new(capacity, blob)?;
+        let map = Self {
+            tree: RefCell::new(tree),
+            pool,
+        };
+        Ok(map)
     }
 
     pub(crate) fn get(&self, key: RawFd) -> Option<&V> {
@@ -38,11 +49,12 @@ impl<V, const N: usize> FdHashMap<V, N> {
 }
 
 #[must_use]
-struct FdTree<const N: usize> {
+struct FdTree<'b> {
     root: Option<usize>,
-    nodes: [Node; N],
+    nodes: &'b mut [Node],
 }
 
+#[derive(Default)]
 #[must_use]
 struct Node {
     key: Option<RawFd>,
@@ -64,17 +76,14 @@ impl Node {
     }
 }
 
-impl<const N: usize> FdTree<N> {
-    const fn new() -> Self {
-        Self {
-            root: None,
-            nodes: [const {
-                Node {
-                    key: None,
-                    children: [None; 4],
-                }
-            }; N],
-        }
+impl<'b> FdTree<'b> {
+    const fn required_size(capacity: usize) -> usize {
+        Blob::required_size::<Node>(capacity)
+    }
+
+    fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        let nodes = blob.alloc::<Node>(capacity)?;
+        Ok(Self { root: None, nodes })
     }
 
     fn insert(&mut self, key: RawFd, idx: usize) {
@@ -161,17 +170,23 @@ fn hash(key: RawFd) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use core::cell::Cell;
+    use core::{cell::Cell, mem::MaybeUninit};
 
     use super::FdHashMap;
+    use crate::data::blob::Blob;
 
-    fn get<const N: usize>(map: &FdHashMap<Cell<i32>, N>, key: i32) -> Option<i32> {
+    fn get(map: &FdHashMap<'_, Cell<i32>>, key: i32) -> Option<i32> {
         map.get(key).map(Cell::get)
     }
 
+    type Map<'b> = FdHashMap<'b, Cell<i32>>;
+    const SIZE: usize = Map::required_size(5);
+
     #[test]
     fn full_test() {
-        let map = &FdHashMap::<Cell<i32>, 5>::new([const { Cell::new(0) }; 5]);
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let map = Map::new(5, &mut Blob::new(&mut bytes)).unwrap();
+        let map = &map;
         let keys = [3, 4, 5, 6, 7, 8];
         assert_eq!(keys.map(|key| get(map, key)), [None; 6]);
 

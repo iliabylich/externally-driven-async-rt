@@ -23,6 +23,12 @@ pub(crate) struct OutputKey<'f, 's, const SIZE: usize, T> {
     output: PhantomData<fn() -> T>,
 }
 
+impl<'f, 's, const SIZE: usize, T> OutputKey<'f, 's, SIZE, T> {
+    pub(crate) const fn future(&self) -> &'f TypeErasedInlineFuture<'s, SIZE> {
+        self.future
+    }
+}
+
 #[derive(Clone, Copy)]
 enum State {
     Empty,

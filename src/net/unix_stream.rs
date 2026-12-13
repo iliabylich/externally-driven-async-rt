@@ -10,14 +10,14 @@ use super::{BorrowedReadHalf, BorrowedWriteHalf, NetError, socket::Socket};
 
 /// A Unix stream.
 #[must_use]
-pub struct UnixStream<'s, const FDS: usize> {
-    socket: Socket<'s, FDS>,
+pub struct UnixStream<'s> {
+    socket: Socket<'s>,
     read: WaitToken,
     write: WaitToken,
 }
 
-impl<'s, const FDS: usize> UnixStream<'s, FDS> {
-    pub(super) const fn new(socket: Socket<'s, FDS>) -> Self {
+impl<'s> UnixStream<'s> {
+    pub(super) const fn new(socket: Socket<'s>) -> Self {
         Self {
             socket,
             read: WaitToken::new(Direction::Read),
@@ -29,23 +29,17 @@ impl<'s, const FDS: usize> UnixStream<'s, FDS> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
     ///
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn connect<
-        E: 'static,
-        const EVENTS: usize,
-        const TASKS: usize,
-        const TASK_SIZE: usize,
-        const ROOT_TASK_SIZE: usize,
-        const TIMERS: usize,
-    >(
-        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    pub async fn connect<E: 'static, const TASK_SIZE: usize>(
+        ctx: &Context<'s, E, TASK_SIZE>,
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
-        let socket = Socket::connect_stream(&ctx.storage.io_waiters, ctx.selector, addr).await?;
+        let socket = Socket::connect_stream(ctx.io_waiters, ctx.selector, addr).await?;
         Ok(Self::new(socket))
     }
 
@@ -81,12 +75,7 @@ impl<'s, const FDS: usize> UnixStream<'s, FDS> {
     }
 
     /// Splits the [`UnixStream`] into two halves: reader and writer.
-    pub const fn split(
-        &mut self,
-    ) -> (
-        BorrowedReadHalf<'_, 's, FDS>,
-        BorrowedWriteHalf<'_, 's, FDS>,
-    ) {
+    pub const fn split(&mut self) -> (BorrowedReadHalf<'_, 's>, BorrowedWriteHalf<'_, 's>) {
         (
             BorrowedReadHalf::new(&self.socket, &mut self.read),
             BorrowedWriteHalf::new(&self.socket, &mut self.write),
@@ -94,7 +83,7 @@ impl<'s, const FDS: usize> UnixStream<'s, FDS> {
     }
 }
 
-impl<const FDS: usize> AsyncRead for UnixStream<'_, FDS> {
+impl AsyncRead for UnixStream<'_> {
     type Error = NetError;
 
     fn read<'a>(&'a mut self, buf: &'a mut [u8]) -> impl Future<Output = Result<usize, NetError>> {
@@ -102,7 +91,7 @@ impl<const FDS: usize> AsyncRead for UnixStream<'_, FDS> {
     }
 }
 
-impl<const FDS: usize> AsyncWrite for UnixStream<'_, FDS> {
+impl AsyncWrite for UnixStream<'_> {
     type Error = NetError;
 
     fn write<'a>(&'a mut self, buf: &'a [u8]) -> impl Future<Output = Result<usize, NetError>> {

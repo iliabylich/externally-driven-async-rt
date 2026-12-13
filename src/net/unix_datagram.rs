@@ -6,14 +6,14 @@ use super::{NetError, socket::Socket};
 
 /// A Unix datagram socket.
 #[must_use]
-pub struct UnixDatagram<'s, const FDS: usize> {
-    socket: Socket<'s, FDS>,
+pub struct UnixDatagram<'s> {
+    socket: Socket<'s>,
     read: WaitToken,
     write: WaitToken,
 }
 
-impl<'s, const FDS: usize> UnixDatagram<'s, FDS> {
-    const fn new(socket: Socket<'s, FDS>) -> Self {
+impl<'s> UnixDatagram<'s> {
+    const fn new(socket: Socket<'s>) -> Self {
         Self {
             socket,
             read: WaitToken::new(Direction::Read),
@@ -25,20 +25,14 @@ impl<'s, const FDS: usize> UnixDatagram<'s, FDS> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
-    pub fn bind<
-        E: 'static,
-        const EVENTS: usize,
-        const TASKS: usize,
-        const TASK_SIZE: usize,
-        const ROOT_TASK_SIZE: usize,
-        const TIMERS: usize,
-    >(
-        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
+    pub fn bind<E: 'static, const TASK_SIZE: usize>(
+        ctx: &Context<'s, E, TASK_SIZE>,
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            &ctx.storage.io_waiters,
+            ctx.io_waiters,
             ctx.selector,
             AddressFamily::UNIX,
             SocketType::DGRAM,
@@ -51,19 +45,13 @@ impl<'s, const FDS: usize> UnixDatagram<'s, FDS> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
-    pub fn unbound<
-        E: 'static,
-        const EVENTS: usize,
-        const TASKS: usize,
-        const TASK_SIZE: usize,
-        const ROOT_TASK_SIZE: usize,
-        const TIMERS: usize,
-    >(
-        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
+    pub fn unbound<E: 'static, const TASK_SIZE: usize>(
+        ctx: &Context<'s, E, TASK_SIZE>,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            &ctx.storage.io_waiters,
+            ctx.io_waiters,
             ctx.selector,
             AddressFamily::UNIX,
             SocketType::DGRAM,

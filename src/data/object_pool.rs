@@ -1,17 +1,36 @@
 use core::cell::RefCell;
 
+use super::blob::Blob;
+use crate::BlobTooSmallError;
+
 #[must_use]
-pub(crate) struct ObjectPool<T, const N: usize> {
-    indexes: RefCell<Indexes<N>>,
-    values: [T; N],
+pub(crate) struct ObjectPool<'b, T> {
+    indexes: RefCell<Indexes<'b>>,
+    values: &'b mut [T],
 }
 
-impl<T, const N: usize> ObjectPool<T, N> {
-    pub(crate) const fn new(values: [T; N]) -> Self {
-        Self {
-            indexes: RefCell::new(Indexes::new()),
+impl<'b, T> ObjectPool<'b, T> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        0usize
+            .saturating_add(Indexes::required_size(capacity))
+            .saturating_add(Blob::required_size::<T>(capacity))
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError>
+    where
+        T: Default,
+    {
+        let indexes = Indexes::new(capacity, blob)?;
+        let values = blob.alloc::<T>(capacity)?;
+        let pool = Self {
+            indexes: RefCell::new(indexes),
             values,
-        }
+        };
+        Ok(pool)
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.values.len()
     }
 
     pub(crate) fn alloc(&self) -> Option<(usize, &T)> {
@@ -24,7 +43,7 @@ impl<T, const N: usize> ObjectPool<T, N> {
     }
 }
 
-impl<T, const N: usize> core::ops::Index<usize> for ObjectPool<T, N> {
+impl<T> core::ops::Index<usize> for ObjectPool<'_, T> {
     type Output = T;
 
     fn index(&self, index: usize) -> &Self::Output {
@@ -33,9 +52,9 @@ impl<T, const N: usize> core::ops::Index<usize> for ObjectPool<T, N> {
 }
 
 #[must_use]
-struct Indexes<const N: usize> {
+struct Indexes<'b> {
     free_head: Option<usize>,
-    slots: [Slot; N],
+    slots: &'b mut [Slot],
 }
 
 #[must_use]
@@ -44,21 +63,25 @@ enum Slot {
     Used,
 }
 
-impl<const N: usize> Indexes<N> {
-    const fn new() -> Self {
-        Self {
-            free_head: Some(0),
-            slots: const {
-                assert!(N > 0, "object pool capacity must not be zero");
-                let mut slots = [const { Slot::Free { next: None } }; N];
-                let mut idx: usize = 1;
-                while idx < N {
-                    slots[idx.wrapping_sub(1)] = Slot::Free { next: Some(idx) };
-                    idx = idx.wrapping_add(1);
-                }
-                slots
-            },
+impl Default for Slot {
+    fn default() -> Self {
+        Self::Free { next: None }
+    }
+}
+
+impl<'b> Indexes<'b> {
+    const fn required_size(capacity: usize) -> usize {
+        Blob::required_size::<Slot>(capacity)
+    }
+
+    fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        let slots = blob.alloc::<Slot>(capacity)?;
+        for next in 1..capacity {
+            slots[next.wrapping_sub(1)] = Slot::Free { next: Some(next) };
         }
+        let free_head = if capacity == 0 { None } else { Some(0) };
+        let indexes = Self { free_head, slots };
+        Ok(indexes)
     }
 
     fn alloc(&mut self) -> Option<usize> {
@@ -85,11 +108,24 @@ impl<const N: usize> Indexes<N> {
 #[cfg(test)]
 mod tests {
     use super::ObjectPool;
-    use core::cell::Cell;
+    use crate::data::blob::Blob;
+    use core::{cell::Cell, mem::MaybeUninit};
+
+    type Pool<'b> = ObjectPool<'b, Cell<u8>>;
+    const SIZE: usize = Pool::required_size(3);
+
+    #[test]
+    fn empty_pool_has_nothing_to_alloc() {
+        let mut bytes = [MaybeUninit::uninit(); Pool::required_size(0)];
+        let pool = Pool::new(0, &mut Blob::new(&mut bytes)).unwrap();
+        assert!(pool.alloc().is_none());
+    }
 
     #[test]
     fn full_test() {
-        let pool = &ObjectPool::<Cell<u8>, 3>::new([const { Cell::new(0) }; 3]);
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let pool = Pool::new(3, &mut Blob::new(&mut bytes)).unwrap();
+        let pool = &pool;
         let alloc = |value| {
             let (idx, slot) = pool.alloc()?;
             slot.set(value);

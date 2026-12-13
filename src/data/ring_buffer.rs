@@ -1,11 +1,18 @@
 use core::cell::RefCell;
 
-#[must_use]
-pub(crate) struct RingBuffer<T, const N: usize>(RefCell<Inner<T, N>>);
+use super::blob::Blob;
+use crate::BlobTooSmallError;
 
-impl<T, const N: usize> RingBuffer<T, N> {
-    pub(crate) const fn new() -> Self {
-        Self(RefCell::new(Inner::new()))
+#[must_use]
+pub(crate) struct RingBuffer<'b, T>(RefCell<Inner<'b, T>>);
+
+impl<'b, T> RingBuffer<'b, T> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        Inner::<T>::required_size(capacity)
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        Ok(Self(RefCell::new(Inner::new(capacity, blob)?)))
     }
 
     pub(crate) fn push(&self, value: T) -> Result<(), T> {
@@ -22,37 +29,41 @@ impl<T, const N: usize> RingBuffer<T, N> {
 }
 
 #[must_use]
-struct Inner<T, const N: usize> {
-    slots: [Option<T>; N],
+struct Inner<'b, T> {
+    slots: &'b mut [Option<T>],
     head: usize,
     tail: usize,
 }
 
-impl<T, const N: usize> Inner<T, N> {
-    const fn new() -> Self {
-        const {
-            assert!(N > 0, "ring buffer capacity must not be zero");
-        }
-        Self {
-            slots: [const { None }; N],
+impl<'b, T> Inner<'b, T> {
+    const fn required_size(capacity: usize) -> usize {
+        Blob::required_size::<Option<T>>(capacity)
+    }
+
+    fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
+        let slots = blob.alloc::<Option<T>>(capacity)?;
+        Ok(Inner {
+            slots,
             head: 0,
             tail: 0,
-        }
+        })
     }
 
     fn push(&mut self, value: T) -> Result<(), T> {
-        let slot = &mut self.slots[self.tail];
+        let Some(slot) = self.slots.get_mut(self.tail) else {
+            return Err(value);
+        };
         if slot.is_some() {
             return Err(value);
         }
         *slot = Some(value);
-        self.tail = Self::next(self.tail);
+        self.tail = self.next(self.tail);
         Ok(())
     }
 
     fn pop(&mut self) -> Option<T> {
-        let value = self.slots[self.head].take()?;
-        self.head = Self::next(self.head);
+        let value = self.slots.get_mut(self.head)?.take()?;
+        self.head = self.next(self.head);
         Some(value)
     }
 
@@ -60,19 +71,32 @@ impl<T, const N: usize> Inner<T, N> {
         while self.pop().is_some() {}
     }
 
-    const fn next(index: usize) -> usize {
+    const fn next(&self, index: usize) -> usize {
         let next = index.wrapping_add(1);
-        if next == N { 0 } else { next }
+        if next == self.slots.len() { 0 } else { next }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::RingBuffer;
+    use crate::data::blob::Blob;
+    use core::mem::MaybeUninit;
+
+    const SIZE: usize = RingBuffer::<u8>::required_size(3);
+
+    #[test]
+    fn empty_buffer_is_always_full() {
+        let mut bytes = [MaybeUninit::uninit(); RingBuffer::<u8>::required_size(0)];
+        let buffer = RingBuffer::<u8>::new(0, &mut Blob::new(&mut bytes)).unwrap();
+        assert_eq!(buffer.push(1), Err(1));
+        assert_eq!(buffer.pop(), None);
+    }
 
     #[test]
     fn test_full() {
-        let buffer = RingBuffer::<u8, 3>::new();
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let buffer = RingBuffer::<u8>::new(3, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(buffer.pop(), None);
 
         assert_eq!(buffer.push(1), Ok(()));

@@ -28,10 +28,10 @@ mod tasks;
 mod time;
 
 pub use context::Context;
-pub use errors::{EventLoopError, NotEnoughResources, SlotWaiterTakenError};
+pub use errors::{BlobTooSmallError, EventLoopError, NotEnoughResources, SlotWaiterTakenError};
 pub use event_loop::EventLoop;
 pub use notify::Notified;
 pub use select::{Either2, Either3, select2, select3};
-pub use storage::LoopStorage;
+pub use storage::{Config, LoopStorage};
 pub use tasks::{JoinHandle, Reserve, TaskReservation};
 pub use time::{MaybeTimedOut, Sleep, Timeout};

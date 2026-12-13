@@ -19,15 +19,17 @@ pub(crate) struct IoWaiter {
     writer: WakerSlot,
 }
 
-impl IoWaiter {
-    pub(super) const fn new() -> Self {
+impl Default for IoWaiter {
+    fn default() -> Self {
         Self {
             ready: Cell::new(Directions::Empty),
             reader: WakerSlot::new(),
             writer: WakerSlot::new(),
         }
     }
+}
 
+impl IoWaiter {
     pub(super) fn reset(&self) {
         self.ready.set(Directions::Both);
     }

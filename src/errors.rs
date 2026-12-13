@@ -3,11 +3,11 @@ use rustix::io::Errno;
 /// An error returned if statically allocated resources are not enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotEnoughResources {
-    /// Not enough TASKS
+    /// Not enough [`Config::tasks`](crate::Config::tasks)
     Tasks,
-    /// Not enough TIMERS
+    /// Not enough [`Config::timers`](crate::Config::timers)
     Timers,
-    /// Not enough FDS
+    /// Not enough [`Config::fds`](crate::Config::fds)
     FDs,
 }
 
@@ -23,8 +23,35 @@ impl core::fmt::Display for NotEnoughResources {
 
 impl core::error::Error for NotEnoughResources {}
 
-/// An error returned from [`Context::reserve_task`](crate::Context::reserve_task) when all `TASKS`
-/// task slots are taken and another task already waits for a free one.
+/// An error returned if the blob given to [`LoopStorage::new`](crate::LoopStorage::new) is smaller
+/// than [`LoopStorage::required_size`](crate::LoopStorage::required_size).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobTooSmallError {
+    needed: usize,
+    left: usize,
+}
+
+impl BlobTooSmallError {
+    pub(crate) const fn new(needed: usize, left: usize) -> Self {
+        Self { needed, left }
+    }
+}
+
+impl core::fmt::Display for BlobTooSmallError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the blob is too small: a region needs {} bytes, but only {} are left",
+            self.needed, self.left
+        )
+    }
+}
+
+impl core::error::Error for BlobTooSmallError {}
+
+/// An error returned from [`Context::reserve_task`](crate::Context::reserve_task) when all
+/// [`Config::tasks`](crate::Config::tasks) task slots are taken and another task already waits
+/// for a free one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotWaiterTakenError;
 

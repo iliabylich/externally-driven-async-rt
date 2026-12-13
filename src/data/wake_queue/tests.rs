@@ -1,8 +1,15 @@
+use core::mem::MaybeUninit;
+
 use super::{WakeQueue, WakeTaskId};
+use crate::data::blob::Blob;
+
+const SIZE: usize = WakeQueue::required_size(2);
 
 #[test]
 fn waking_pushes_the_slot() {
-    let q = &WakeQueue::<2>::new();
+    let mut bytes = [MaybeUninit::uninit(); SIZE];
+    let q = WakeQueue::new(2, &mut Blob::new(&mut bytes)).unwrap();
+    let q = &q;
     q.claim();
     let waker = q.waker(WakeTaskId::Task(1));
     waker.wake_by_ref();
@@ -17,7 +24,9 @@ fn waking_pushes_the_slot() {
 
 #[test]
 fn duplicate_wakes_queue_the_slot_once() {
-    let q = &WakeQueue::<2>::new();
+    let mut bytes = [MaybeUninit::uninit(); SIZE];
+    let q = WakeQueue::new(2, &mut Blob::new(&mut bytes)).unwrap();
+    let q = &q;
     q.claim();
     let waker = q.waker(WakeTaskId::Task(0));
     waker.wake_by_ref();
@@ -29,7 +38,9 @@ fn duplicate_wakes_queue_the_slot_once() {
 
 #[test]
 fn waking_after_the_queue_was_mutated() {
-    let q = &WakeQueue::<2>::new();
+    let mut bytes = [MaybeUninit::uninit(); SIZE];
+    let q = WakeQueue::new(2, &mut Blob::new(&mut bytes)).unwrap();
+    let q = &q;
     q.claim();
     let waker = q.waker(WakeTaskId::Task(0));
     q.push(WakeTaskId::Task(1));
@@ -42,7 +53,9 @@ fn waking_after_the_queue_was_mutated() {
 
 #[test]
 fn dropping_does_not_wake() {
-    let q = &WakeQueue::<2>::new();
+    let mut bytes = [MaybeUninit::uninit(); SIZE];
+    let q = WakeQueue::new(2, &mut Blob::new(&mut bytes)).unwrap();
+    let q = &q;
     q.claim();
     let waker = q.waker(WakeTaskId::Task(0));
     drop(waker.clone());
@@ -52,7 +65,9 @@ fn dropping_does_not_wake() {
 
 #[test]
 fn waking_the_root_queues_it_in_order() {
-    let q = &WakeQueue::<2>::new();
+    let mut bytes = [MaybeUninit::uninit(); SIZE];
+    let q = WakeQueue::new(2, &mut Blob::new(&mut bytes)).unwrap();
+    let q = &q;
     q.claim();
     let root = q.waker(WakeTaskId::Root);
     q.push(WakeTaskId::Task(1));

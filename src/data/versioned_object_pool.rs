@@ -1,22 +1,32 @@
 use core::{cell::Cell, marker::PhantomData};
 
-use super::object_pool::ObjectPool;
+use super::{blob::Blob, object_pool::ObjectPool};
+use crate::BlobTooSmallError;
 
 #[must_use]
-pub(crate) struct VersionedObjectPool<T, const N: usize> {
-    pool: ObjectPool<T, N>,
-    versions: [Cell<u16>; N],
+pub(crate) struct VersionedObjectPool<'b, T> {
+    pool: ObjectPool<'b, T>,
+    versions: &'b [Cell<u16>],
 }
 
-impl<T, const N: usize> VersionedObjectPool<T, N> {
-    pub(crate) const fn new(values: [T; N]) -> Self {
-        const {
-            assert!(N <= 0xFFFF_FFFF, "object pool capacity must fit in u32");
-        }
-        Self {
-            pool: ObjectPool::new(values),
-            versions: [const { Cell::new(0) }; N],
-        }
+impl<'b, T> VersionedObjectPool<'b, T> {
+    pub(crate) const fn required_size(capacity: usize) -> usize {
+        0usize
+            .saturating_add(ObjectPool::<T>::required_size(capacity))
+            .saturating_add(Blob::required_size::<Cell<u16>>(capacity))
+    }
+
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError>
+    where
+        T: Default,
+    {
+        let pool = ObjectPool::new(capacity, blob)?;
+        let versions = blob.alloc::<Cell<u16>>(capacity)?;
+        Ok(Self { pool, versions })
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.pool.len()
     }
 
     fn index(&self, idx: usize) -> VersionedIndex<T> {
@@ -102,11 +112,17 @@ impl<T> core::fmt::Debug for VersionedIndex<T> {
 #[cfg(test)]
 mod tests {
     use super::VersionedObjectPool;
-    use core::cell::Cell;
+    use crate::data::blob::Blob;
+    use core::{cell::Cell, mem::MaybeUninit};
+
+    type Pool<'b> = VersionedObjectPool<'b, Cell<u8>>;
+    const SIZE: usize = Pool::required_size(1);
 
     #[test]
     fn full_test() {
-        let pool = &VersionedObjectPool::<Cell<u8>, 1>::new([const { Cell::new(0) }; 1]);
+        let mut bytes = [MaybeUninit::uninit(); SIZE];
+        let pool = Pool::new(1, &mut Blob::new(&mut bytes)).unwrap();
+        let pool = &pool;
         let alloc = |value| {
             let (index, slot) = pool.alloc()?;
             slot.set(value);

@@ -28,16 +28,16 @@ const SEND_FLAGS: SendFlags = SendFlags::empty();
 const SEND_FLAGS: SendFlags = SendFlags::NOSIGNAL;
 
 #[must_use]
-pub(super) struct Socket<'s, const FDS: usize> {
+pub(super) struct Socket<'s> {
     fd: OwnedFd,
     io: &'s IoWaiter,
-    io_waiters: &'s IoWaiters<FDS>,
+    io_waiters: &'s IoWaiters<'s>,
     selector: &'s Selector,
 }
 
-impl<'s, const FDS: usize> Socket<'s, FDS> {
+impl<'s> Socket<'s> {
     pub(super) fn new(
-        io_waiters: &'s IoWaiters<FDS>,
+        io_waiters: &'s IoWaiters<'s>,
         selector: &'s Selector,
         family: AddressFamily,
         ty: SocketType,
@@ -49,7 +49,7 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
     }
 
     fn register(
-        io_waiters: &'s IoWaiters<FDS>,
+        io_waiters: &'s IoWaiters<'s>,
         selector: &'s Selector,
         fd: OwnedFd,
         ty: SocketType,
@@ -147,7 +147,7 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
     }
 
     pub(super) async fn connect_stream<A: SocketAddrArg>(
-        io_waiters: &'s IoWaiters<FDS>,
+        io_waiters: &'s IoWaiters<'s>,
         selector: &'s Selector,
         addr: &A,
     ) -> Result<Self, NetError> {
@@ -368,7 +368,7 @@ impl<'s, const FDS: usize> Socket<'s, FDS> {
     }
 }
 
-impl<const FDS: usize> Drop for Socket<'_, FDS> {
+impl Drop for Socket<'_> {
     fn drop(&mut self) {
         self.io_waiters.deregister(self.selector, self.fd.as_fd());
         syscall!("close", self.fd);

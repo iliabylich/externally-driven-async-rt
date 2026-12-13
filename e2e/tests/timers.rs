@@ -1,13 +1,17 @@
 use core::{
     cell::{Cell, RefCell},
     future::{pending, ready},
+    mem::MaybeUninit,
     pin::{Pin, pin},
     task::Poll,
     time::Duration,
 };
 use std::thread;
 
-use e2e::{FlagOnDrop, Storage, TIMERS, is_readable_now, new_local_event_loop, poll_once};
+use e2e::{
+    CONFIG, FlagOnDrop, STORAGE_SIZE, Storage, TIMERS, is_readable_now, new_local_event_loop,
+    poll_once,
+};
 use externally_driven_async_rt::{MaybeTimedOut, NotEnoughResources};
 
 const LONG: Duration = Duration::from_secs(3600);
@@ -15,7 +19,8 @@ const LONG: Duration = Duration::from_secs(3600);
 #[test]
 fn sleeps_finish_in_deadline_order() {
     let finished = RefCell::new(Vec::new());
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handles = [30, 10, 20].map(|ms| {
             let finished = &finished;
@@ -36,7 +41,8 @@ fn sleeps_finish_in_deadline_order() {
 
 #[test]
 fn a_zero_sleep_is_ready_without_a_free_timer() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut held = core::array::from_fn::<_, TIMERS, _>(|_| ctx.sleep(LONG));
         for sleep in &mut held {
@@ -50,7 +56,8 @@ fn a_zero_sleep_is_ready_without_a_free_timer() {
 
 #[test]
 fn sleeping_without_a_free_timer_fails() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut held = core::array::from_fn::<_, TIMERS, _>(|_| ctx.sleep(LONG));
         for sleep in &mut held {
@@ -64,7 +71,8 @@ fn sleeping_without_a_free_timer_fails() {
 
 #[test]
 fn dropping_a_pending_sleep_frees_its_timer() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut held = core::array::from_fn::<_, { TIMERS - 1 }, _>(|_| ctx.sleep(LONG));
         for sleep in &mut held {
@@ -80,7 +88,8 @@ fn dropping_a_pending_sleep_frees_its_timer() {
 #[test]
 fn a_dropped_sleep_does_not_wake_the_loop() {
     let period = Duration::from_millis(10);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         {
             let mut sleep = pin!(ctx.sleep(period));
@@ -103,7 +112,8 @@ fn a_dropped_sleep_does_not_wake_the_loop() {
 #[test]
 fn an_earlier_sleep_rearms_the_timer() {
     let period = Duration::from_millis(10);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut long = pin!(ctx.sleep(LONG));
         poll_once(long.as_mut()).await;
@@ -127,7 +137,8 @@ fn an_earlier_sleep_rearms_the_timer() {
 
 #[test]
 fn a_finished_sleep_frees_its_timer() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut held = core::array::from_fn::<_, { TIMERS - 1 }, _>(|_| ctx.sleep(LONG));
         for sleep in &mut held {
@@ -142,7 +153,8 @@ fn a_finished_sleep_frees_its_timer() {
 
 #[test]
 fn a_future_finishing_before_its_timeout_wins() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.timeout(LONG, ctx.sleep(Duration::from_millis(5))).await
     })
@@ -153,7 +165,8 @@ fn a_future_finishing_before_its_timeout_wins() {
 #[test]
 fn an_elapsed_timeout_drops_the_future() {
     let dropped = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let result = ctx
             .timeout(Duration::from_millis(5), async {
@@ -169,7 +182,8 @@ fn an_elapsed_timeout_drops_the_future() {
 
 #[test]
 fn a_ready_future_beats_a_zero_timeout() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.timeout(Duration::ZERO, ready(1)).await
     })
@@ -179,7 +193,8 @@ fn a_ready_future_beats_a_zero_timeout() {
 
 #[test]
 fn dropping_a_pending_timeout_frees_its_timer() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut held = core::array::from_fn::<_, { TIMERS - 1 }, _>(|_| ctx.sleep(LONG));
         for sleep in &mut held {

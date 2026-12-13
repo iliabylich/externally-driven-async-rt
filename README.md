@@ -23,14 +23,15 @@ The whole concept of the library is to define an async closure, wrap it with the
     + can be driven with [`EventLoop::drain_events_without_blocking`]
     + events dispatched by tasks can be popped between drains with [`EventLoop::events`]
 + [`LoopStorage`] - the storage
+    + keeps everything whose count is given by a [`Config`] (events, tasks, timers, fds) in an uninitialized byte blob that you provide (`[MaybeUninit<u8>]`, so it needs no zeroing), sized with [`LoopStorage::required_size`]; task sizes stay const generics
     + also holds the epoll/kqueue instance, which [`EventLoop::new`] creates
-    + borrowed mutably by the [`EventLoop`], so it can live on the stack, in a `Box`, or in a `static` that hands out a `&'static mut` (a `Mutex` or a `static mut` accessed through `&raw mut`)
+    + borrowed mutably by the [`EventLoop`], so it (and its blob) can live on the stack, in a `Box`, or in a `static` that hands out a `&'static mut` (a `Mutex` or a `static mut` accessed through `&raw mut`)
     + can be used by only one [`EventLoop`] ever: it stays borrowed for the rest of its life, so creating a second one with the same storage doesn't compile, even after the first one is dropped
 + [`Context`] - a shared handle to interact with the event loop
     + provides methods like [`Context::spawn`], [`Context::sleep`]
     + is an argument of most network related operations like [`net::TcpStream::connect`]
 + events - a way to pass data from tasks to the external world
-    + define your own event type, choose maximum events queue capacity and pass them to [`LoopStorage`]
+    + define your own event type and pass it to [`LoopStorage`], choose maximum events queue capacity in [`Config::events`]
     + call [`Context::dispatch`] to push an event into the queue
     + between drains pop what the tasks produced with [`EventLoop::events`]
 + [`net`] module with some types to work with TCP/UDP/Unix sockets
@@ -38,24 +39,22 @@ The whole concept of the library is to define an async closure, wrap it with the
 ### Example
 
 ```rust,no_run
-use core::time::Duration;
+use core::{mem::MaybeUninit, time::Duration};
 
-use externally_driven_async_rt::{EventLoop, LoopStorage};
+use externally_driven_async_rt::{Config, EventLoop, LoopStorage};
 use rustix::event::{PollFd, PollFlags, poll};
 
-const EVENTS: usize = 1;
-const TASKS: usize = 1;
 const TASK_SIZE: usize = 64;
 const ROOT_TASK_SIZE: usize = 256;
-const TIMERS: usize = 1;
-const FDS: usize = 1;
+const CONFIG: Config = Config { events: 1, tasks: 1, timers: 1, fds: 1 };
 
 type Event = &'static str;
-type Storage<'s> = LoopStorage<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
-type Loop<'s> = EventLoop<'s, Event, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>;
+type Storage<'s> = LoopStorage<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
+type Loop<'s> = EventLoop<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); Storage::required_size(CONFIG)];
+    let mut storage = Storage::new(CONFIG, &mut blob)?;
     // SAFETY: the event loop is never leaked, and no waker outlives `storage`.
     let mut event_loop = unsafe {
         Loop::new(&mut storage, async |ctx| loop {

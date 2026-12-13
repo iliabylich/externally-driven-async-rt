@@ -1,3 +1,4 @@
+pub(crate) mod blob;
 pub(crate) mod fd_hash_map;
 pub(crate) mod indexed_min_heap;
 pub(crate) mod object_pool;

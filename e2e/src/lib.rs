@@ -6,8 +6,8 @@ mod temp_path;
 
 pub use self::{
     event_loop::{
-        EVENTS, Event, FDS, Loop, LoopContext, ROOT_TASK_SIZE, Storage, TASK_SIZE, TASKS, TIMERS,
-        new_local_event_loop,
+        CONFIG, EVENTS, Event, FDS, Loop, LoopContext, ROOT_TASK_SIZE, STORAGE_SIZE, Storage,
+        TASK_SIZE, TASKS, TIMERS, new_local_event_loop,
     },
     flag_on_drop::FlagOnDrop,
     is_readable_now::is_readable_now,

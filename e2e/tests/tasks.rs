@@ -1,12 +1,16 @@
 use core::{
     cell::Cell,
     future::{Future, pending, poll_fn},
+    mem::MaybeUninit,
     pin::{Pin, pin},
     task::{Poll, Waker},
     time::Duration,
 };
 
-use e2e::{FlagOnDrop, LoopContext, Storage, TASK_SIZE, TASKS, new_local_event_loop, poll_once};
+use e2e::{
+    CONFIG, FlagOnDrop, LoopContext, STORAGE_SIZE, Storage, TASK_SIZE, TASKS, new_local_event_loop,
+    poll_once,
+};
 use externally_driven_async_rt::{NotEnoughResources, SlotWaiterTakenError};
 
 const TICK: Duration = Duration::from_millis(1);
@@ -27,7 +31,8 @@ fn capturing_waker(waker: &Cell<Option<Waker>>) -> impl Future<Output = ()> + '_
 
 #[test]
 fn awaiting_a_join_handle_returns_the_output_of_the_task() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.spawn(async |ctx| {
             ctx.sleep(TICK).await.unwrap();
@@ -42,7 +47,8 @@ fn awaiting_a_join_handle_returns_the_output_of_the_task() {
 
 #[test]
 fn joining_a_finished_task_returns_its_output() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handle = ctx.spawn(async |_| 5).unwrap();
         ctx.sleep(TICK).await.unwrap();
@@ -55,7 +61,8 @@ fn joining_a_finished_task_returns_its_output() {
 #[test]
 fn a_task_can_spawn_and_join_a_task() {
     let step = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let step = &step;
         ctx.spawn(async move |ctx| {
@@ -75,7 +82,8 @@ fn a_task_can_spawn_and_join_a_task() {
 #[test]
 fn a_task_woken_during_its_poll_is_polled_again_in_the_same_drain() {
     let polls = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let _event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _task = ctx
             .spawn(async |_| {
@@ -98,7 +106,8 @@ fn a_task_woken_during_its_poll_is_polled_again_in_the_same_drain() {
 #[test]
 fn a_task_spawned_during_a_poll_runs_in_the_same_drain() {
     let polls = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let _event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _task = ctx
             .spawn(async |ctx| {
@@ -115,7 +124,8 @@ fn a_task_spawned_during_a_poll_runs_in_the_same_drain() {
 #[test]
 fn a_finishing_root_stops_polling_woken_tasks() {
     let polls = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         drop(ctx.spawn(async |_| counting(&polls).await).unwrap());
     })
@@ -127,7 +137,8 @@ fn a_finishing_root_stops_polling_woken_tasks() {
 #[test]
 fn dropping_a_join_handle_detaches_the_task() {
     let ran = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         drop(
             ctx.spawn(async |ctx| {
@@ -145,7 +156,8 @@ fn dropping_a_join_handle_detaches_the_task() {
 
 #[test]
 fn a_detached_task_frees_its_slot_when_it_finishes() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         for _ in 0..TASKS {
             drop(ctx.spawn(async |_| ()).unwrap());
@@ -159,7 +171,8 @@ fn a_detached_task_frees_its_slot_when_it_finishes() {
 
 #[test]
 fn a_finished_task_keeps_its_slot_until_joined() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let [first, _rest @ ..] =
             core::array::from_fn::<_, TASKS, _>(|_| ctx.spawn(async |_| ()).unwrap());
@@ -179,7 +192,8 @@ fn a_finished_task_keeps_its_slot_until_joined() {
 #[test]
 fn dropping_the_join_handle_of_a_finished_task_drops_its_output() {
     let dropped = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handle = ctx.spawn(async |_| FlagOnDrop::new(&dropped)).unwrap();
         ctx.sleep(TICK).await.unwrap();
@@ -194,7 +208,8 @@ fn dropping_the_join_handle_of_a_finished_task_drops_its_output() {
 #[test]
 fn an_unjoined_output_is_dropped_when_the_root_finishes() {
     let dropped = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handle = ctx.spawn(async |_| FlagOnDrop::new(&dropped)).unwrap();
         ctx.sleep(TICK).await.unwrap();
@@ -209,7 +224,8 @@ fn an_unjoined_output_is_dropped_when_the_root_finishes() {
 #[test]
 fn tasks_left_running_are_dropped_when_the_root_finishes() {
     let dropped = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         drop(
             ctx.spawn(async |_| {
@@ -250,7 +266,8 @@ fn a_task_spawned_while_tasks_are_dropped_is_dropped_too() {
 
     let spawned = Cell::new(false);
     let dropped = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         drop(
             ctx.spawn(async |ctx| {
@@ -275,7 +292,8 @@ fn a_task_spawned_while_tasks_are_dropped_is_dropped_too() {
 fn spawning_into_a_full_pool_drops_the_future_unpolled() {
     let dropped = Cell::new(false);
     let polled = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let polled = &polled;
         let _held = core::array::from_fn::<_, TASKS, _>(|_| {
@@ -298,11 +316,12 @@ fn spawning_into_a_full_pool_drops_the_future_unpolled() {
 
 #[test]
 fn full_size_tasks_in_neighbouring_slots_do_not_overlap() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handles = core::array::from_fn::<_, TASKS, _>(|idx| {
             let byte = u8::try_from(idx).unwrap();
-            let data = [byte; TASK_SIZE - 128];
+            let data = [byte; TASK_SIZE - 160];
             ctx.spawn(async move |ctx| {
                 ctx.sleep(TICK).await.unwrap();
                 data.iter().all(|b| *b == byte)
@@ -321,7 +340,8 @@ fn full_size_tasks_in_neighbouring_slots_do_not_overlap() {
 
 #[test]
 fn a_root_bigger_than_a_task_fits() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let data = [3u8; 3 * TASK_SIZE];
         ctx.spawn(async |_| ()).unwrap().await;
@@ -354,7 +374,9 @@ fn futures_of_exactly_task_size_fit() {
         }
     }
 
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let exact = ctx.spawn(|_| Exact([1; TASK_SIZE])).unwrap().await;
         let aligned = ctx.spawn(|_| Aligned([2; TASK_SIZE])).unwrap().await;
@@ -367,7 +389,8 @@ fn futures_of_exactly_task_size_fit() {
 #[test]
 fn a_stale_wake_of_a_freed_slot_is_harmless() {
     let stale = Cell::new(None);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         ctx.spawn(async |_| capturing_waker(&stale).await)
             .unwrap()
@@ -383,7 +406,8 @@ fn a_stale_wake_of_a_freed_slot_is_harmless() {
 fn a_stale_wake_of_a_reused_slot_polls_its_new_task() {
     let stale = Cell::new(None);
     let polls = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, { TASKS - 1 }, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -405,7 +429,8 @@ fn a_stale_wake_of_a_reused_slot_polls_its_new_task() {
 fn a_stale_wake_of_a_reserved_slot_is_skipped() {
     let stale = Cell::new(None);
     let polls = Cell::new(0_u32);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, { TASKS - 1 }, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -426,7 +451,8 @@ fn a_stale_wake_of_a_reserved_slot_is_skipped() {
 
 #[test]
 fn reserving_waits_until_a_task_finishes() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, { TASKS - 1 }, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -443,7 +469,8 @@ fn reserving_waits_until_a_task_finishes() {
 
 #[test]
 fn a_second_waiting_reserve_fails() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, TASKS, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -459,7 +486,8 @@ fn a_second_waiting_reserve_fails() {
 #[test]
 fn dropping_a_reservation_wakes_the_waiting_reserve() {
     let reserved = Cell::new(false);
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, { TASKS - 2 }, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -484,7 +512,8 @@ fn dropping_a_reservation_wakes_the_waiting_reserve() {
 
 #[test]
 fn a_reserved_slot_is_not_handed_to_spawn() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let _held = core::array::from_fn::<_, { TASKS - 1 }, _>(|_| {
             ctx.spawn(async |_| pending::<()>().await).unwrap()
@@ -498,7 +527,8 @@ fn a_reserved_slot_is_not_handed_to_spawn() {
 
 #[test]
 fn a_task_spawned_into_a_reservation_gets_a_working_context() {
-    let mut storage = Storage::new();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let reservation = ctx.reserve_task().await.unwrap();
         reservation

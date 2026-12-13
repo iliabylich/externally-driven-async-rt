@@ -11,14 +11,14 @@ use super::{NetError, socket::Socket};
 
 /// A UDP socket.
 #[must_use]
-pub struct UdpSocket<'s, const FDS: usize> {
-    socket: Socket<'s, FDS>,
+pub struct UdpSocket<'s> {
+    socket: Socket<'s>,
     read: WaitToken,
     write: WaitToken,
 }
 
-impl<'s, const FDS: usize> UdpSocket<'s, FDS> {
-    const fn new(socket: Socket<'s, FDS>) -> Self {
+impl<'s> UdpSocket<'s> {
+    const fn new(socket: Socket<'s>) -> Self {
         Self {
             socket,
             read: WaitToken::new(Direction::Read),
@@ -30,20 +30,14 @@ impl<'s, const FDS: usize> UdpSocket<'s, FDS> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
-    pub fn bind<
-        E: 'static,
-        const EVENTS: usize,
-        const TASKS: usize,
-        const TASK_SIZE: usize,
-        const ROOT_TASK_SIZE: usize,
-        const TIMERS: usize,
-    >(
-        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
+    pub fn bind<E: 'static, const TASK_SIZE: usize>(
+        ctx: &Context<'s, E, TASK_SIZE>,
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            &ctx.storage.io_waiters,
+            ctx.io_waiters,
             ctx.selector,
             addr.as_any().address_family(),
             SocketType::DGRAM,

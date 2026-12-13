@@ -11,30 +11,24 @@ use super::{NetError, TcpStream, socket::Socket};
 
 /// A TCP listener.
 #[must_use]
-pub struct TcpListener<'s, const FDS: usize> {
-    socket: Socket<'s, FDS>,
+pub struct TcpListener<'s> {
+    socket: Socket<'s>,
     read: WaitToken,
 }
 
-impl<'s, const FDS: usize> TcpListener<'s, FDS> {
+impl<'s> TcpListener<'s> {
     /// Binds on a given address with `SO_REUSEADDR` set, starts listening.
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
-    pub fn bind<
-        E: 'static,
-        const EVENTS: usize,
-        const TASKS: usize,
-        const TASK_SIZE: usize,
-        const ROOT_TASK_SIZE: usize,
-        const TIMERS: usize,
-    >(
-        ctx: &Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
+    pub fn bind<E: 'static, const TASK_SIZE: usize>(
+        ctx: &Context<'s, E, TASK_SIZE>,
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            &ctx.storage.io_waiters,
+            ctx.io_waiters,
             ctx.selector,
             addr.as_any().address_family(),
             SocketType::STREAM,
@@ -52,12 +46,13 @@ impl<'s, const FDS: usize> TcpListener<'s, FDS> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails or if all `FDS` fd slots are taken.
+    /// Returns an error if a syscall fails or if all [`Config::fds`](crate::Config::fds) fd slots
+    /// are taken.
     ///
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub async fn accept(&mut self) -> Result<(TcpStream<'s, FDS>, SocketAddr), NetError> {
+    pub async fn accept(&mut self) -> Result<(TcpStream<'s>, SocketAddr), NetError> {
         let (socket, addr) = self.socket.accept(&mut self.read).await?;
         Ok((
             TcpStream::new(socket),

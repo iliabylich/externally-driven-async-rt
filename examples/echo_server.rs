@@ -9,6 +9,7 @@ use core::{net::SocketAddr, time::Duration};
 use std::os::fd::AsFd;
 
 use externally_driven_async_rt::{
+    Config,
     io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
@@ -19,46 +20,21 @@ use rustix::{
     io::Errno,
 };
 
-const EVENTS: usize = 256;
-const TASKS: usize = 5;
-const TASK_SIZE: usize = 1024;
+const TASK_SIZE: usize = 2048;
 const ROOT_TASK_SIZE: usize = 4096;
-const TIMERS: usize = 4;
-const FDS: usize = 5;
+const CONFIG: Config = Config {
+    events: 256,
+    tasks: 5,
+    timers: 4,
+    fds: 5,
+};
 
-type EventLoop<'s> = externally_driven_async_rt::EventLoop<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
-type Context<'s> = externally_driven_async_rt::Context<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
+type EventLoop<'s> = externally_driven_async_rt::EventLoop<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
+type Context<'s> = externally_driven_async_rt::Context<'s, Event, TASK_SIZE>;
 
-type Storage<'s> = externally_driven_async_rt::LoopStorage<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
+type Storage<'s> = externally_driven_async_rt::LoopStorage<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
 
-type TcpStream<'s> = externally_driven_async_rt::net::TcpStream<'s, FDS>;
+type TcpStream<'s> = externally_driven_async_rt::net::TcpStream<'s>;
 
 #[derive(Default)]
 struct Server {
@@ -199,7 +175,8 @@ fn read_commands(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut storage = Storage::new();
+    let mut blob = Box::new_uninit_slice(Storage::required_size(CONFIG));
+    let mut storage = Storage::new(CONFIG, &mut blob)?;
     let addr: SocketAddr = match std::env::args().nth(1) {
         Some(arg) => arg.parse()?,
         None => "127.0.0.1:7878".parse()?,

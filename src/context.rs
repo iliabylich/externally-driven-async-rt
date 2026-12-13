@@ -1,8 +1,9 @@
 use core::{future::Future, time::Duration};
 
 use crate::{
-    JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout, selector::Selector,
-    storage::LoopStorage,
+    JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout,
+    data::ring_buffer::RingBuffer, io::IoWaiters, notify::Notification, selector::Selector,
+    tasks::Tasks, time::Timers,
 };
 
 /// A handle of the event loop that you are currently in.
@@ -14,40 +15,25 @@ use crate::{
 /// Wakers can only be woken on the same thread that created an
 /// [`EventLoop`](crate::EventLoop), otherwise waking panics.
 #[must_use]
-pub struct Context<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> {
-    pub(crate) storage:
-        &'s LoopStorage<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>,
+pub struct Context<'s, E: 'static, const TASK_SIZE: usize> {
+    pub(crate) timers: &'s Timers<'s>,
+    pub(crate) io_waiters: &'s IoWaiters<'s>,
+    pub(crate) tasks: &'s Tasks<'s, TASK_SIZE>,
+    pub(crate) notification: &'s Notification,
+    pub(crate) events: &'s RingBuffer<'s, E>,
     pub(crate) selector: &'s Selector,
 }
 
-impl<
-    's,
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Context<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
+impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     /// Pushes given `event` into the queue that [`EventLoop::events`](crate::EventLoop::events)
     /// pops from.
     ///
     /// # Errors
     ///
-    /// Returns `event` back if the queue already holds `EVENTS` events.
+    /// Returns `event` back if the queue already holds [`Config::events`](crate::Config::events)
+    /// events.
     pub fn dispatch(&self, event: E) -> Result<(), E> {
-        self.storage.events.push(event)
+        self.events.push(event)
     }
 
     /// Spawns a task with a given async closure.
@@ -62,18 +48,15 @@ impl<
     ///
     /// # Errors
     ///
-    /// Returns an error if all `TASKS` task slots are taken, the future returned by `f` is dropped
-    /// without being polled then. Use [`reserve_task`](Self::reserve_task) to wait for a free
-    /// slot instead.
-    pub fn spawn<F, Fut>(
-        &self,
-        f: F,
-    ) -> Result<JoinHandle<'s, TASKS, TASK_SIZE, ROOT_TASK_SIZE, Fut>, NotEnoughResources>
+    /// Returns an error if all [`Config::tasks`](crate::Config::tasks) task slots are taken, the
+    /// future returned by `f` is dropped without being polled then. Use
+    /// [`reserve_task`](Self::reserve_task) to wait for a free slot instead.
+    pub fn spawn<F, Fut>(&self, f: F) -> Result<JoinHandle<'s, TASK_SIZE, Fut>, NotEnoughResources>
     where
         F: FnOnce(Self) -> Fut,
         Fut: Future + 's,
     {
-        self.storage.tasks.spawn(f(*self))
+        self.tasks.spawn(f(*self))
     }
 
     /// Reserves a task slot.
@@ -86,14 +69,13 @@ impl<
     /// # Errors
     ///
     /// Only one task can wait for a free slot at a time. The future resolves to
-    /// [`SlotWaiterTakenError`](crate::SlotWaiterTakenError) if all `TASKS` slots are taken and another task already waits.
+    /// [`SlotWaiterTakenError`](crate::SlotWaiterTakenError) if all
+    /// [`Config::tasks`](crate::Config::tasks) slots are taken and another task already waits.
     ///
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub const fn reserve_task(
-        &self,
-    ) -> Reserve<'s, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS> {
+    pub const fn reserve_task(&self) -> Reserve<'s, E, TASK_SIZE> {
         Reserve::new(*self)
     }
 
@@ -101,13 +83,14 @@ impl<
     ///
     /// # Errors
     ///
-    /// The returned future resolves to an error if all `TIMERS` timer slots are taken.
+    /// The returned future resolves to an error if all [`Config::timers`](crate::Config::timers)
+    /// timer slots are taken.
     ///
     /// # Cancel safety
     ///
     /// This method is cancel safe.
-    pub fn sleep(&self, duration: Duration) -> Sleep<'s, TIMERS> {
-        let timers = &self.storage.timers;
+    pub fn sleep(&self, duration: Duration) -> Sleep<'s> {
+        let timers = self.timers;
         timers.sleep_until(timers.now().saturating_add(duration))
     }
 
@@ -115,12 +98,13 @@ impl<
     ///
     /// # Errors
     ///
-    /// The returned future resolves to an error if all `TIMERS` timer slots are taken.
+    /// The returned future resolves to an error if all [`Config::timers`](crate::Config::timers)
+    /// timer slots are taken.
     ///
     /// # Cancel safety
     ///
     /// This method is cancel safe if `future` is.
-    pub fn timeout<F: Future>(&self, duration: Duration, future: F) -> Timeout<'s, F, TIMERS> {
+    pub fn timeout<F: Future>(&self, duration: Duration, future: F) -> Timeout<'s, F> {
         Timeout::new(future, self.sleep(duration))
     }
 
@@ -135,33 +119,14 @@ impl<
     ///
     /// This method is cancel safe.
     pub const fn notified(&self) -> Notified<'s> {
-        self.storage.notification.notified()
+        self.notification.notified()
     }
 }
 
-impl<
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Clone for Context<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
+impl<E: 'static, const TASK_SIZE: usize> Clone for Context<'_, E, TASK_SIZE> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<
-    E: 'static,
-    const EVENTS: usize,
-    const TASKS: usize,
-    const TASK_SIZE: usize,
-    const ROOT_TASK_SIZE: usize,
-    const TIMERS: usize,
-    const FDS: usize,
-> Copy for Context<'_, E, EVENTS, TASKS, TASK_SIZE, ROOT_TASK_SIZE, TIMERS, FDS>
-{
-}
+impl<E: 'static, const TASK_SIZE: usize> Copy for Context<'_, E, TASK_SIZE> {}

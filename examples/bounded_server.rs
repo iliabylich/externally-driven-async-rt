@@ -8,7 +8,7 @@
 use core::{net::SocketAddr, time::Duration};
 
 use externally_driven_async_rt::{
-    MaybeTimedOut,
+    Config, MaybeTimedOut,
     io::{AsyncRead, AsyncWriteExt, WriteError},
     net::{NetError, TcpListener},
 };
@@ -22,44 +22,19 @@ const MAX_CLIENTS: usize = 3;
 const MAX_REQUEST_LEN: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-const EVENTS: usize = 256;
-const TASKS: usize = MAX_CLIENTS + 1;
 const TASK_SIZE: usize = 2048;
 const ROOT_TASK_SIZE: usize = 1024;
-const TIMERS: usize = MAX_CLIENTS + 2;
-const FDS: usize = MAX_CLIENTS + 1;
+const CONFIG: Config = Config {
+    events: 256,
+    tasks: MAX_CLIENTS + 1,
+    timers: MAX_CLIENTS + 2,
+    fds: MAX_CLIENTS + 1,
+};
 
-type EventLoop<'s> = externally_driven_async_rt::EventLoop<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
-type Context<'s> = externally_driven_async_rt::Context<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
-type Storage<'s> = externally_driven_async_rt::LoopStorage<
-    's,
-    Event,
-    EVENTS,
-    TASKS,
-    TASK_SIZE,
-    ROOT_TASK_SIZE,
-    TIMERS,
-    FDS,
->;
-type TcpStream<'s> = externally_driven_async_rt::net::TcpStream<'s, FDS>;
+type EventLoop<'s> = externally_driven_async_rt::EventLoop<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
+type Context<'s> = externally_driven_async_rt::Context<'s, Event, TASK_SIZE>;
+type Storage<'s> = externally_driven_async_rt::LoopStorage<'s, Event, TASK_SIZE, ROOT_TASK_SIZE>;
+type TcpStream<'s> = externally_driven_async_rt::net::TcpStream<'s>;
 
 #[derive(Default)]
 struct Server {
@@ -219,7 +194,8 @@ async fn exchange(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut storage = Storage::new();
+    let mut blob = Box::new_uninit_slice(Storage::required_size(CONFIG));
+    let mut storage = Storage::new(CONFIG, &mut blob)?;
     let addr: SocketAddr = match std::env::args().nth(1) {
         Some(arg) => arg.parse()?,
         None => "127.0.0.1:7879".parse()?,
