@@ -15,7 +15,6 @@ use crate::{
 
 #[must_use]
 pub(crate) struct Timers<'s> {
-    now: fn() -> Instant,
     wakers: ObjectPool<'s, WakerSlot>,
     armed: IndexedMinHeap<'s, Instant>,
 }
@@ -27,19 +26,11 @@ impl<'s> Timers<'s> {
             .saturating_add(IndexedMinHeap::<Instant>::required_size(capacity))
     }
 
-    pub(crate) fn new(
-        now: fn() -> Instant,
-        capacity: usize,
-        blob: &mut Blob<'s>,
-    ) -> Result<Self, BlobTooSmallError> {
+    pub(crate) fn new(capacity: usize, blob: &mut Blob<'s>) -> Result<Self, BlobTooSmallError> {
         let wakers = ObjectPool::new(capacity, blob)?;
         let armed = IndexedMinHeap::new(capacity, blob)?;
-        let timers = Self { now, wakers, armed };
+        let timers = Self { wakers, armed };
         Ok(timers)
-    }
-
-    pub(crate) fn now(&self) -> Instant {
-        (self.now)()
     }
 
     fn alloc(&self, deadline: Instant, waker: &Waker) -> Result<usize, NotEnoughResources> {
@@ -103,7 +94,7 @@ impl Future for Sleep<'_> {
         let Some(timers) = this.timers else {
             unreachable!("a finished sleep can't be polled again");
         };
-        if timers.now() >= this.deadline {
+        if Instant::now() >= this.deadline {
             if let Some(idx) = this.idx.take() {
                 timers.release(idx);
             }

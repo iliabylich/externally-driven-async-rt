@@ -10,7 +10,7 @@ use crate::{
     notify::Notification,
     selector::Selector,
     tasks::Tasks,
-    time::{Instant, Timers},
+    time::Timers,
 };
 
 /// The number of elements of every kind that a [`LoopStorage`] holds.
@@ -64,7 +64,7 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         blob: &'s mut [MaybeUninit<u8>],
     ) -> Result<Self, BlobTooSmallError> {
         let blob = &mut Blob::new(blob);
-        let timers = Timers::new(Instant::now, config.timers, blob)?;
+        let timers = Timers::new(config.timers, blob)?;
         let io_waiters = IoWaiters::new(config.fds, blob)?;
         let tasks = Tasks::new(config.tasks, blob)?;
         let events = RingBuffer::new(config.events, blob)?;

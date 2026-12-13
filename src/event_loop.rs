@@ -9,6 +9,7 @@ use crate::{
     selector::{EVENTS_PER_CALL, Selector, SelectorEvent},
     storage::LoopStorage,
     tasks::Ran,
+    time::Instant,
 };
 
 /// The main type, an event loop.
@@ -175,7 +176,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
                     SelectorEvent::Io { fd, ready } => self.ctx.io_waiters.wake_ready(fd, ready),
                     SelectorEvent::Notify => self.ctx.notification.fire(),
                     SelectorEvent::Timer => {
-                        let now = self.ctx.timers.now();
+                        let now = Instant::now();
                         while let Some(waker) = self.ctx.timers.take_expired(now) {
                             waker.wake();
                         }
@@ -189,10 +190,9 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     }
 
     fn flush(&self) -> rustix::io::Result<()> {
-        let timers = self.ctx.timers;
         self.ctx
             .selector
-            .flush(timers.next_deadline(), timers.now())
+            .flush(self.ctx.timers.next_deadline(), Instant::now())
     }
 
     /// Makes the event loop's file descriptor readable and wakes up a task

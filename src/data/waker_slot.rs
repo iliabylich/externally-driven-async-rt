@@ -25,13 +25,7 @@ impl<W: WakerImpl> WakerSlot<W> {
     }
 
     pub(crate) fn store(&self, waker: &W) {
-        if let Some(mut stored) = self.0.take() {
-            stored.clone_from(waker);
-            self.0.set(Some(stored));
-        } else {
-            let waker = waker.clone();
-            self.0.set(Some(waker));
-        }
+        self.0.set(Some(waker.clone()));
     }
 
     pub(crate) fn wake_by_ref(&self) {

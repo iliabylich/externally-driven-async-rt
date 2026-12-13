@@ -2,8 +2,12 @@ use core::{future::Future, time::Duration};
 
 use crate::{
     JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout,
-    data::ring_buffer::RingBuffer, io::IoWaiters, notify::Notification, selector::Selector,
-    tasks::Tasks, time::Timers,
+    data::ring_buffer::RingBuffer,
+    io::IoWaiters,
+    notify::Notification,
+    selector::Selector,
+    tasks::Tasks,
+    time::{Instant, Timers},
 };
 
 /// A handle of the event loop that you are currently in.
@@ -90,8 +94,8 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// This method is cancel safe.
     pub fn sleep(&self, duration: Duration) -> Sleep<'s> {
-        let timers = self.timers;
-        timers.sleep_until(timers.now().saturating_add(duration))
+        self.timers
+            .sleep_until(Instant::now().saturating_add(duration))
     }
 
     /// Runs `future` with a timeout of `duration`, resolves to `Ok(MaybeTimedOut::Timeout)` in case of a timeout.

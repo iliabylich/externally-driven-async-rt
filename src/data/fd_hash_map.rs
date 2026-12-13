@@ -5,8 +5,6 @@ use rustix::fd::RawFd;
 use super::{blob::Blob, object_pool::ObjectPool};
 use crate::BlobTooSmallError;
 
-const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
-
 #[must_use]
 pub(crate) struct FdHashMap<'b, V> {
     tree: RefCell<FdTree<'b>>,
@@ -161,6 +159,7 @@ impl<'b> FdTree<'b> {
 }
 
 fn hash(key: RawFd) -> u64 {
+    const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
     let mut hash: u64 = 0;
     for byte in key.to_ne_bytes() {
         hash = (hash.rotate_left(5) ^ u64::from(byte)).wrapping_mul(MULTIPLIER);

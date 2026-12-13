@@ -32,6 +32,6 @@ pub use errors::{BlobTooSmallError, EventLoopError, NotEnoughResources, SlotWait
 pub use event_loop::EventLoop;
 pub use notify::Notified;
 pub use select::{Either2, Either3, select2, select3};
-pub use storage::{LoopStorageConfig, LoopStorage};
+pub use storage::{LoopStorage, LoopStorageConfig};
 pub use tasks::{JoinHandle, Reserve, TaskReservation};
 pub use time::{MaybeTimedOut, Sleep, Timeout};
