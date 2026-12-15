@@ -5,10 +5,7 @@ use core::{
     task::{RawWaker, RawWakerVTable, Waker},
 };
 
-use super::{
-    blob::Blob,
-    queue::{Popped, Queue},
-};
+use super::{blob::Blob, queue::Queue};
 use crate::BlobTooSmallError;
 
 // SAFETY: matches `pthread_t pthread_self(void)` from libc, where `pthread_t` is a pointer on
@@ -38,20 +35,15 @@ pub(crate) enum WakeTaskId {
 
 impl<'b> WakeQueue<'b> {
     pub(crate) const fn required_size(capacity: usize) -> usize {
+        let len = capacity.saturating_add(1);
         0usize
-            .saturating_add(Queue::required_size(capacity))
-            .saturating_add(Blob::required_size::<BackPointer<'b>>(
-                capacity.saturating_add(1),
-            ))
+            .saturating_add(Queue::required_size(len))
+            .saturating_add(Blob::required_size::<BackPointer<'b>>(len))
     }
 
     pub(crate) fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
-        let queue = Queue::new(capacity, blob)?;
-        let Some(len) = capacity.checked_add(1) else {
-            unreachable!(
-                "the blob fits {capacity} queue links, so there are fewer than usize::MAX"
-            );
-        };
+        let len = capacity.saturating_add(1);
+        let queue = Queue::new(len, blob)?;
         let back_pointers = blob.alloc::<BackPointer>(len)?;
         let wake_queue = Self {
             owner: AtomicUsize::new(UNCLAIMED),
@@ -72,9 +64,8 @@ impl<'b> WakeQueue<'b> {
         self.back_pointers.len().wrapping_sub(1)
     }
 
-    pub(crate) fn waker(&self, id: WakeTaskId) -> Waker {
-        self.assert_claimed();
-        let idx = match id {
+    fn idx(&self, id: WakeTaskId) -> usize {
+        match id {
             WakeTaskId::Root => self.root_idx(),
             WakeTaskId::Task(idx) => {
                 if idx >= self.root_idx() {
@@ -82,8 +73,12 @@ impl<'b> WakeQueue<'b> {
                 }
                 idx
             }
-        };
-        let ptr = ptr::from_ref(&self.back_pointers[idx]);
+        }
+    }
+
+    pub(crate) fn waker(&self, id: WakeTaskId) -> Waker {
+        self.assert_claimed();
+        let ptr = ptr::from_ref(&self.back_pointers[self.idx(id)]);
         // SAFETY: the vtable functions below uphold the `RawWaker` contract for a pointer to a
         // back pointer of a claimed queue. The caller of `EventLoop::new` guarantees that the
         // waker is dropped before the queue moves or is dropped.
@@ -110,17 +105,15 @@ impl<'b> WakeQueue<'b> {
     }
 
     pub(crate) fn push(&self, id: WakeTaskId) {
-        match id {
-            WakeTaskId::Root => self.queue.push_extra(),
-            WakeTaskId::Task(idx) => self.queue.push(idx),
-        }
+        self.queue.push(self.idx(id));
     }
 
     pub(crate) fn pop(&self) -> Option<WakeTaskId> {
-        match self.queue.pop()? {
-            Popped::Extra => Some(WakeTaskId::Root),
-            Popped::Slot(idx) => Some(WakeTaskId::Task(idx)),
+        let idx = self.queue.pop()?;
+        if idx == self.root_idx() {
+            return Some(WakeTaskId::Root);
         }
+        Some(WakeTaskId::Task(idx))
     }
 }
 
@@ -147,12 +140,7 @@ impl QueueWaker {
             pthread_self(),
             "a Waker must only be woken on the thread of its EventLoop"
         );
-        let idx = queue.idx_of(ptr);
-        if idx == queue.root_idx() {
-            queue.push(WakeTaskId::Root);
-        } else {
-            queue.push(WakeTaskId::Task(idx));
-        }
+        queue.queue.push(queue.idx_of(ptr));
     }
 
     const fn drop_waker(_: *const ()) {}

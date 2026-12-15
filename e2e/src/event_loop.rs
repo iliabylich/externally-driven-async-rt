@@ -5,8 +5,8 @@ use externally_driven_async_rt::{
 pub type Event = u32;
 pub const EVENTS: usize = 4;
 pub const TASKS: usize = 4;
-pub const TASK_SIZE: usize = 1024;
-pub const ROOT_TASK_SIZE: usize = 4096;
+pub const TASK_SIZE: usize = 192;
+pub const ROOT_TASK_SIZE: usize = 720;
 pub const TIMERS: usize = 4;
 pub const FDS: usize = 4;
 pub const CONFIG: LoopStorageConfig = LoopStorageConfig {

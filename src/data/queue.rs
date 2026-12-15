@@ -6,13 +6,6 @@ use crate::BlobTooSmallError;
 #[must_use]
 pub(super) struct Queue<'b>(RefCell<Inner<'b>>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[must_use]
-pub(super) enum Popped {
-    Slot(usize),
-    Extra,
-}
-
 impl<'b> Queue<'b> {
     pub(super) const fn required_size(capacity: usize) -> usize {
         Inner::required_size(capacity)
@@ -26,11 +19,7 @@ impl<'b> Queue<'b> {
         self.0.borrow_mut().push(idx);
     }
 
-    pub(super) fn push_extra(&self) {
-        self.0.borrow_mut().push_extra();
-    }
-
-    pub(super) fn pop(&self) -> Option<Popped> {
+    pub(super) fn pop(&self) -> Option<usize> {
         self.0.borrow_mut().pop()
     }
 }
@@ -40,7 +29,6 @@ struct Inner<'b> {
     head: Option<usize>,
     tail: Option<usize>,
     links: &'b mut [LinkState],
-    extra: LinkState,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -61,90 +49,64 @@ impl<'b> Inner<'b> {
             head: None,
             tail: None,
             links,
-            extra: LinkState::Idle,
         })
     }
 
-    const fn extra_idx(&self) -> usize {
-        self.links.len()
-    }
-
-    const fn link(&mut self, idx: usize) -> &mut LinkState {
-        if idx == self.extra_idx() {
-            return &mut self.extra;
-        }
-        &mut self.links[idx]
-    }
-
-    fn push(&mut self, idx: usize) {
-        if idx >= self.links.len() {
-            unreachable!("slot {idx} is out of bounds");
-        }
-        self.enqueue(idx);
-    }
-
-    const fn push_extra(&mut self) {
-        self.enqueue(self.extra_idx());
-    }
-
-    const fn enqueue(&mut self, idx: usize) {
-        let link = self.link(idx);
+    const fn push(&mut self, idx: usize) {
+        let link = &mut self.links[idx];
         if matches!(link, LinkState::Queued(_)) {
             return;
         }
         *link = LinkState::Queued(None);
         match self.tail {
-            Some(tail) => *self.link(tail) = LinkState::Queued(Some(idx)),
+            Some(tail) => self.links[tail] = LinkState::Queued(Some(idx)),
             None => self.head = Some(idx),
         }
         self.tail = Some(idx);
     }
 
-    fn pop(&mut self) -> Option<Popped> {
+    fn pop(&mut self) -> Option<usize> {
         let idx = self.head?;
-        let LinkState::Queued(next) = mem::replace(self.link(idx), LinkState::Idle) else {
+        let LinkState::Queued(next) = mem::replace(&mut self.links[idx], LinkState::Idle) else {
             unreachable!("the head slot {idx} is not queued");
         };
         self.head = next;
         if next.is_none() {
             self.tail = None;
         }
-        if idx == self.extra_idx() {
-            return Some(Popped::Extra);
-        }
-        Some(Popped::Slot(idx))
+        Some(idx)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Popped, Queue};
+    use super::Queue;
     use crate::data::blob::Blob;
     use core::mem::MaybeUninit;
 
-    const SIZE: usize = Queue::required_size(3);
+    const SIZE: usize = Queue::required_size(4);
 
     #[test]
     fn test_full() {
         let mut bytes = [MaybeUninit::uninit(); SIZE];
-        let queue = Queue::new(3, &mut Blob::new(&mut bytes)).unwrap();
+        let queue = Queue::new(4, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(queue.pop(), None);
 
         queue.push(2);
         queue.push(0);
-        queue.push_extra();
+        queue.push(3);
         queue.push(2);
-        queue.push_extra();
-        assert_eq!(queue.pop(), Some(Popped::Slot(2)));
+        queue.push(3);
+        assert_eq!(queue.pop(), Some(2));
 
         queue.push(2);
-        assert_eq!(queue.pop(), Some(Popped::Slot(0)));
-        assert_eq!(queue.pop(), Some(Popped::Extra));
-        assert_eq!(queue.pop(), Some(Popped::Slot(2)));
+        assert_eq!(queue.pop(), Some(0));
+        assert_eq!(queue.pop(), Some(3));
+        assert_eq!(queue.pop(), Some(2));
         assert_eq!(queue.pop(), None);
 
         queue.push(1);
-        assert_eq!(queue.pop(), Some(Popped::Slot(1)));
+        assert_eq!(queue.pop(), Some(1));
         assert_eq!(queue.pop(), None);
     }
 }

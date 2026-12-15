@@ -2,18 +2,19 @@ mod pool_task;
 mod task_reservation;
 
 use core::{
+    cell::Cell,
     pin::Pin,
     task::{self, Poll, ready},
 };
 
-use self::pool_task::{PoolTask, Slot, TaskId};
+use self::pool_task::{PoolTask, Slot};
 pub use self::task_reservation::TaskReservation;
 use crate::{
     BlobTooSmallError, Context, NotEnoughResources,
     data::{
         blob::Blob,
+        object_pool::ObjectPool,
         type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
-        versioned_object_pool::VersionedObjectPool,
         wake_queue::{WakeQueue, WakeTaskId},
         waker_slot::WakerSlot,
     },
@@ -22,7 +23,7 @@ use crate::{
 
 #[must_use]
 pub(crate) struct Tasks<'s, const TASK_SIZE: usize> {
-    pool: VersionedObjectPool<'s, PoolTask<'s, TASK_SIZE>>,
+    pool: ObjectPool<'s, (PoolTask<'s, TASK_SIZE>, Cell<u16>)>,
     queue: WakeQueue<'s>,
     slot_waiter: WakerSlot,
 }
@@ -30,14 +31,12 @@ pub(crate) struct Tasks<'s, const TASK_SIZE: usize> {
 impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
     pub(crate) const fn required_size(capacity: usize) -> usize {
         0usize
-            .saturating_add(VersionedObjectPool::<PoolTask<TASK_SIZE>>::required_size(
-                capacity,
-            ))
+            .saturating_add(ObjectPool::<(PoolTask<TASK_SIZE>, Cell<u16>)>::required_size(capacity))
             .saturating_add(WakeQueue::required_size(capacity))
     }
 
     pub(crate) fn new(capacity: usize, blob: &mut Blob<'s>) -> Result<Self, BlobTooSmallError> {
-        let pool = VersionedObjectPool::new(capacity, blob)?;
+        let pool = ObjectPool::new(capacity, blob)?;
         let queue = WakeQueue::new(capacity, blob)?;
         let tasks = Self {
             pool,
@@ -58,8 +57,8 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
     where
         Fut: Future + 's,
     {
-        let (id, entry) = self.pool.alloc().ok_or(NotEnoughResources::Tasks)?;
-        Ok(self.spawn_reserved(id, entry, future))
+        let (idx, (entry, version)) = self.pool.alloc().ok_or(NotEnoughResources::Tasks)?;
+        Ok(self.spawn_reserved(idx, version.get(), entry, future))
     }
 
     pub(crate) fn push_root(&self) {
@@ -68,7 +67,8 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
 
     fn spawn_reserved<Fut>(
         &'s self,
-        id: TaskId<'s, TASK_SIZE>,
+        idx: usize,
+        version: u16,
         entry: &'s PoolTask<'s, TASK_SIZE>,
         future: Fut,
     ) -> JoinHandle<'s, TASK_SIZE, Fut>
@@ -76,27 +76,34 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
         Fut: Future + 's,
     {
         let output = entry.write_future(future);
-        self.queue.push(WakeTaskId::Task(id.idx()));
+        self.queue.push(WakeTaskId::Task(idx));
         JoinHandle {
             tasks: self,
-            id,
+            idx,
+            version,
             output,
         }
     }
 
-    fn free(&self, id: TaskId<'s, TASK_SIZE>, entry: &PoolTask<'s, TASK_SIZE>) {
+    fn free(&self, idx: usize, version: u16, entry: &PoolTask<'s, TASK_SIZE>) {
         entry.clear();
-        self.pool.free(id);
+        let (_, version_in_pool) = &self.pool[idx];
+        if version_in_pool.get() != version {
+            unreachable!("version mismatch: {} vs {}", version_in_pool.get(), version);
+        }
+        version_in_pool.update(|version| version.wrapping_add(1));
+        self.pool.free(idx);
         self.slot_waiter.wake_by_ref();
     }
 
-    fn drop_join(&self, id: TaskId<'s, TASK_SIZE>) {
-        let Some(entry) = self.pool.get_versioned(id) else {
+    fn drop_join(&self, idx: usize, version: u16) {
+        let (entry, version_in_pool) = &self.pool[idx];
+        if version_in_pool.get() != version {
             return;
-        };
+        }
         match entry.drop_join() {
             Slot::Keep => {}
-            Slot::Free => self.free(id, entry),
+            Slot::Free => self.free(idx, version, entry),
         }
     }
 
@@ -129,18 +136,18 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
     }
 
     fn run_task(&self, idx: usize) {
-        let (id, entry) = self.pool.get(idx);
+        let (entry, version) = &self.pool[idx];
         match entry.poll(&self.queue.waker(WakeTaskId::Task(idx))) {
             Slot::Keep => {}
-            Slot::Free => self.free(id, entry),
+            Slot::Free => self.free(idx, version.get(), entry),
         }
     }
 
     pub(crate) fn drop_all(&self) {
         for idx in 0..self.pool.len() {
-            let (id, entry) = self.pool.get(idx);
+            let (entry, version) = &self.pool[idx];
             if entry.has_task() {
-                self.free(id, entry);
+                self.free(idx, version.get(), entry);
             }
         }
     }
@@ -179,12 +186,12 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Future for Reserve<'s, E, TASK_SIZE
             unreachable!("a finished reserve can't be polled again");
         };
         let tasks = ctx.tasks;
-        if let Some((id, entry)) = tasks.pool.alloc() {
+        if let Some((idx, (entry, version))) = tasks.pool.alloc() {
             if this.waiting {
                 tasks.slot_waiter.drop();
             }
             this.ctx = None;
-            return Poll::Ready(Ok(TaskReservation::new(ctx, id, entry)));
+            return Poll::Ready(Ok(TaskReservation::new(ctx, idx, version.get(), entry)));
         }
         if !this.waiting && tasks.slot_waiter.is_set() {
             this.ctx = None;
@@ -211,25 +218,27 @@ impl<E: 'static, const TASK_SIZE: usize> Drop for Reserve<'_, E, TASK_SIZE> {
 #[must_use]
 pub struct JoinHandle<'s, const TASK_SIZE: usize, Fut: Future> {
     tasks: &'s Tasks<'s, TASK_SIZE>,
-    id: TaskId<'s, TASK_SIZE>,
-    output: OutputKey<'s, 's, TASK_SIZE, Fut::Output>,
+    idx: usize,
+    version: u16,
+    output: OutputKey<'s, TASK_SIZE, Fut::Output>,
 }
 
 impl<const TASK_SIZE: usize, Fut: Future> Future for JoinHandle<'_, TASK_SIZE, Fut> {
     type Output = Fut::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Fut::Output> {
-        let Some(entry) = self.tasks.pool.get_versioned(self.id) else {
+        let (entry, version) = &self.tasks.pool[self.idx];
+        if version.get() != self.version {
             unreachable!("a task is freed before its join handle is done with it");
-        };
+        }
         let output = ready!(entry.poll_join(&self.output, cx.waker()));
-        self.tasks.free(self.id, entry);
+        self.tasks.free(self.idx, self.version, entry);
         Poll::Ready(output)
     }
 }
 
 impl<const TASK_SIZE: usize, Fut: Future> Drop for JoinHandle<'_, TASK_SIZE, Fut> {
     fn drop(&mut self) {
-        self.tasks.drop_join(self.id);
+        self.tasks.drop_join(self.idx, self.version);
     }
 }

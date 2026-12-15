@@ -22,11 +22,10 @@ impl<'b, V> FdHashMap<'b, V> {
     {
         let tree = FdTree::new(capacity, blob)?;
         let pool = ObjectPool::new(capacity, blob)?;
-        let map = Self {
+        Ok(Self {
             tree: RefCell::new(tree),
             pool,
-        };
-        Ok(map)
+        })
     }
 
     pub(crate) fn get(&self, key: RawFd) -> Option<&V> {
@@ -105,19 +104,17 @@ impl<'b> FdTree<'b> {
             unreachable!("removing a key that is not in the tree")
         };
         self.nodes[idx].key = None;
-        let Some((mut pos, mut leaf)) = self.nodes[idx].first_assigned_child() else {
-            self.set_link(link, None);
-            return idx;
-        };
-        let mut parent = idx;
-        while let Some((next_pos, next)) = self.nodes[leaf].first_assigned_child() {
-            parent = leaf;
-            pos = next_pos;
-            leaf = next;
+        let mut leaf = idx;
+        let mut leaf_link = link;
+        while let Some((pos, child)) = self.nodes[leaf].first_assigned_child() {
+            leaf_link = Link::Child { idx: leaf, pos };
+            leaf = child;
         }
-        self.nodes[parent].children[pos] = None;
-        self.nodes[leaf].children = core::mem::take(&mut self.nodes[idx].children);
-        self.set_link(link, Some(leaf));
+        self.set_link(leaf_link, None);
+        if leaf != idx {
+            self.nodes[leaf].children = core::mem::take(&mut self.nodes[idx].children);
+            self.set_link(link, Some(leaf));
+        }
         idx
     }
 
@@ -174,10 +171,6 @@ mod tests {
     use super::FdHashMap;
     use crate::data::blob::Blob;
 
-    fn get(map: &FdHashMap<'_, Cell<i32>>, key: i32) -> Option<i32> {
-        map.get(key).map(Cell::get)
-    }
-
     type Map<'b> = FdHashMap<'b, Cell<i32>>;
     const SIZE: usize = Map::required_size(5);
 
@@ -185,75 +178,57 @@ mod tests {
     fn full_test() {
         let mut bytes = [MaybeUninit::uninit(); SIZE];
         let map = Map::new(5, &mut Blob::new(&mut bytes)).unwrap();
-        let map = &map;
         let keys = [3, 4, 5, 6, 7, 8];
-        assert_eq!(keys.map(|key| get(map, key)), [None; 6]);
+        let values = || keys.map(|key| map.get(key).map(Cell::get));
+        assert_eq!(values(), [None; 6]);
 
         map.insert(3).unwrap().set(30);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [Some(30), None, None, None, None, None]
-        );
+        assert_eq!(values(), [Some(30), None, None, None, None, None]);
         map.insert(4).unwrap().set(40);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [Some(30), Some(40), None, None, None, None]
-        );
+        assert_eq!(values(), [Some(30), Some(40), None, None, None, None]);
         map.insert(5).unwrap().set(50);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [Some(30), Some(40), Some(50), None, None, None]
-        );
+        assert_eq!(values(), [Some(30), Some(40), Some(50), None, None, None]);
         map.insert(6).unwrap().set(60);
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [Some(30), Some(40), Some(50), Some(60), None, None]
         );
         map.insert(7).unwrap().set(70);
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [Some(30), Some(40), Some(50), Some(60), Some(70), None]
         );
 
         assert!(map.insert(8).is_none());
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [Some(30), Some(40), Some(50), Some(60), Some(70), None]
         );
 
         map.remove(3);
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [None, Some(40), Some(50), Some(60), Some(70), None]
         );
 
         map.insert(8).unwrap().set(80);
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [None, Some(40), Some(50), Some(60), Some(70), Some(80)]
         );
 
         map.remove(4);
         assert_eq!(
-            keys.map(|key| get(map, key)),
+            values(),
             [None, None, Some(50), Some(60), Some(70), Some(80)]
         );
         map.remove(5);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [None, None, None, Some(60), Some(70), Some(80)]
-        );
+        assert_eq!(values(), [None, None, None, Some(60), Some(70), Some(80)]);
         map.remove(6);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [None, None, None, None, Some(70), Some(80)]
-        );
+        assert_eq!(values(), [None, None, None, None, Some(70), Some(80)]);
         map.remove(7);
-        assert_eq!(
-            keys.map(|key| get(map, key)),
-            [None, None, None, None, None, Some(80)]
-        );
+        assert_eq!(values(), [None, None, None, None, None, Some(80)]);
         map.remove(8);
-        assert_eq!(keys.map(|key| get(map, key)), [None; 6]);
+        assert_eq!(values(), [None; 6]);
     }
 }

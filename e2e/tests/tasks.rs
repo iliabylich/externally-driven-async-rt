@@ -321,7 +321,7 @@ fn full_size_tasks_in_neighbouring_slots_do_not_overlap() {
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let handles = core::array::from_fn::<_, TASKS, _>(|idx| {
             let byte = u8::try_from(idx).unwrap();
-            let data = [byte; TASK_SIZE - 160];
+            let data = [byte; TASK_SIZE - 136];
             ctx.spawn(async move |ctx| {
                 ctx.sleep(TICK).await.unwrap();
                 data.iter().all(|b| *b == byte)

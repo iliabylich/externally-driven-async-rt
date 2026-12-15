@@ -16,7 +16,7 @@ use crate::{
 #[must_use]
 pub struct EventLoop<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R = ()> {
     ctx: Context<'s, E, TASK_SIZE>,
-    root: OutputKey<'s, 's, ROOT_TASK_SIZE, R>,
+    root: OutputKey<'s, ROOT_TASK_SIZE, R>,
     state: LoopState<R>,
 }
 
@@ -139,7 +139,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     }
 
     fn finish(&mut self) -> rustix::io::Result<()> {
-        let output = self.root.future().take_output(&self.root);
+        let output = self.root.take_output();
         self.state = LoopState::Finished(output);
         self.ctx.tasks.drop_all();
         self.flush()

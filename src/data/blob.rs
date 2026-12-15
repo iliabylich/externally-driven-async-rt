@@ -15,6 +15,15 @@ impl<'b> Blob<'b> {
     }
 
     pub(crate) fn alloc<T: Default>(&mut self, n: usize) -> Result<&'b mut [T], BlobTooSmallError> {
+        let slots = self.cut::<T>(n)?;
+        for slot in slots.iter_mut() {
+            slot.write(T::default());
+        }
+        // SAFETY: the loop above initialized every element.
+        Ok(unsafe { slots.assume_init_mut() })
+    }
+
+    fn cut<T>(&mut self, n: usize) -> Result<&'b mut [MaybeUninit<T>], BlobTooSmallError> {
         let left = self.0.len();
         let padding = self.0.as_ptr().align_offset(align_of::<T>());
         let Some(len) = size_of::<T>().checked_mul(n) else {
@@ -24,18 +33,12 @@ impl<'b> Blob<'b> {
         if needed > left {
             return Err(BlobTooSmallError::new(needed, left));
         }
-        let (_, rest) = core::mem::take(&mut self.0).split_at_mut(padding);
-        let (bytes, rest) = rest.split_at_mut(len);
+        let (bytes, rest) = core::mem::take(&mut self.0)[padding..].split_at_mut(len);
         self.0 = rest;
-        let ptr = bytes.as_mut_ptr().cast::<T>();
-        for idx in 0..n {
-            // SAFETY: `bytes` is aligned for `T` and holds `n` of them, and nothing reads the
-            // element before this write.
-            unsafe { ptr.add(idx).write(T::default()) };
-        }
-        // SAFETY: `ptr` is aligned for `T`, points at `n` initialized elements and borrows
-        // `bytes` exclusively for `'b`, as nothing else is handed out from them.
-        Ok(unsafe { core::slice::from_raw_parts_mut(ptr, n) })
+        // SAFETY: `bytes` starts `padding` bytes after an address aligned for `T`, holds exactly
+        // `n * size_of::<T>()` bytes, is borrowed exclusively for `'b`, and `MaybeUninit<T>` has
+        // no validity requirements.
+        Ok(unsafe { core::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast(), n) })
     }
 }
 

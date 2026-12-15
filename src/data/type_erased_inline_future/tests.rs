@@ -33,7 +33,7 @@ impl Future for FlagOnDrop<'_> {
 #[test]
 fn clearing_drops_the_future() {
     let dropped = Cell::new(false);
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     inline.write_future(FlagOnDrop::new(&dropped));
     inline.clear();
     assert!(dropped.get());
@@ -42,7 +42,7 @@ fn clearing_drops_the_future() {
 #[test]
 fn finishing_drops_the_future() {
     let dropped = Cell::new(false);
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     inline.write_future(FlagOnDrop::new(&dropped));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(inline.poll(&mut cx), Poll::Ready(()));
@@ -53,7 +53,7 @@ fn finishing_drops_the_future() {
 #[test]
 fn finishing_keeps_the_output_until_cleared() {
     let dropped = Cell::new(false);
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     inline.write_future(ready(FlagOnDrop::new(&dropped)));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(inline.poll(&mut cx), Poll::Ready(()));
@@ -64,11 +64,11 @@ fn finishing_keeps_the_output_until_cleared() {
 
 #[test]
 fn taking_the_output_moves_it_out() {
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     let key = inline.write_future(ready(5));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(inline.poll(&mut cx), Poll::Ready(()));
-    assert_eq!(inline.take_output(&key), 5);
+    assert_eq!(key.take_output(), 5);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn a_panicking_poll_can_still_be_cleared() {
     }
 
     let dropped = Cell::new(false);
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     let _key = inline.write_future(PanicsOnPoll {
         _flag: FlagOnDrop::new(&dropped),
     });
@@ -134,7 +134,7 @@ fn a_panicking_drop_is_not_repeated() {
     }
 
     let drops = Cell::new(0);
-    let inline = TypeErasedInlineFuture::<64>::empty();
+    let inline = TypeErasedInlineFuture::<64>::default();
     let _key = inline.write_future(PanicsOnDrop(&drops));
     let _clear = ClearOnUnwind(&inline, &drops);
     inline.clear();

@@ -11,6 +11,7 @@
 #![deny(clippy::arithmetic_side_effects)]
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects, clippy::as_conversions))]
 
+mod assert_fits;
 mod context;
 mod data;
 mod errors;

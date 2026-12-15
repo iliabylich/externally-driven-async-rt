@@ -5,9 +5,10 @@ pub(crate) enum Direction {
     Write,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[must_use]
 pub(crate) enum Directions {
+    #[default]
     Empty,
     Read,
     Write,

@@ -4,18 +4,18 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use crate::data::{
-    type_erased_inline_future::{OutputKey, TypeErasedInlineFuture},
-    versioned_object_pool::VersionedIndex,
-};
+use crate::data::type_erased_inline_future::{OutputKey, TypeErasedInlineFuture};
 
+#[derive(Default)]
 #[must_use]
 pub(super) struct PoolTask<'s, const SIZE: usize> {
     future: TypeErasedInlineFuture<'s, SIZE>,
     join: Cell<JoinState>,
 }
 
+#[derive(Default)]
 enum JoinState {
+    #[default]
     Attached,
     Waiting(Waker),
     Finished,
@@ -28,17 +28,8 @@ pub(super) enum Slot {
     Free,
 }
 
-impl<const SIZE: usize> Default for PoolTask<'_, SIZE> {
-    fn default() -> Self {
-        Self {
-            future: TypeErasedInlineFuture::empty(),
-            join: Cell::new(JoinState::Attached),
-        }
-    }
-}
-
 impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
-    pub(super) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
+    pub(super) fn write_future<Fut>(&'s self, future: Fut) -> OutputKey<'s, SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
@@ -72,12 +63,12 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
         }
     }
 
-    pub(super) fn poll_join<T>(&self, key: &OutputKey<'_, 's, SIZE, T>, waker: &Waker) -> Poll<T> {
+    pub(super) fn poll_join<T>(&self, key: &OutputKey<'s, SIZE, T>, waker: &Waker) -> Poll<T> {
         match self.join.replace(JoinState::Waiting(waker.clone())) {
             JoinState::Attached | JoinState::Waiting(_) => Poll::Pending,
             JoinState::Finished => {
                 self.join.set(JoinState::Finished);
-                Poll::Ready(self.future.take_output(key))
+                Poll::Ready(key.take_output())
             }
             JoinState::Detached => unreachable!("a detached task has no join handle"),
         }
@@ -96,5 +87,3 @@ impl<'s, const SIZE: usize> PoolTask<'s, SIZE> {
         self.future.clear();
     }
 }
-
-pub(super) type TaskId<'s, const SIZE: usize> = VersionedIndex<PoolTask<'s, SIZE>>;

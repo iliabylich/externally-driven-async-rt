@@ -8,33 +8,69 @@ use core::{
     task::{Context, Poll, ready},
 };
 
-#[repr(C, align(16))]
+use crate::assert_fits::assert_fits;
+
+#[derive(Default)]
 #[must_use]
 pub(crate) struct TypeErasedInlineFuture<'s, const SIZE: usize> {
-    bytes: UnsafeCell<MaybeUninit<[u8; SIZE]>>,
+    bytes: Bytes<SIZE>,
     state: Cell<State>,
     generation: Cell<u64>,
     borrows: PhantomData<Cell<&'s ()>>,
 }
 
-pub(crate) struct OutputKey<'f, 's, const SIZE: usize, T> {
-    future: &'f TypeErasedInlineFuture<'s, SIZE>,
+pub(crate) struct OutputKey<'s, const SIZE: usize, T> {
+    future: &'s TypeErasedInlineFuture<'s, SIZE>,
     generation: u64,
     output: PhantomData<fn() -> T>,
 }
 
-impl<'f, 's, const SIZE: usize, T> OutputKey<'f, 's, SIZE, T> {
-    pub(crate) const fn future(&self) -> &'f TypeErasedInlineFuture<'s, SIZE> {
+impl<'s, const SIZE: usize, T> OutputKey<'s, SIZE, T> {
+    pub(crate) const fn future(&self) -> &'s TypeErasedInlineFuture<'s, SIZE> {
         self.future
+    }
+
+    pub(crate) fn take_output(&self) -> T {
+        let future = self.future;
+        if self.generation != future.generation.get() {
+            unreachable!("an output key is used after its value was replaced");
+        }
+        let State::Output { .. } = future.state.get() else {
+            unreachable!("only an output can be taken");
+        };
+        future.state.set(State::Empty);
+        // SAFETY: this key was returned by the `write_future` that wrote the value in the bytes
+        // (the generation matches, and every write changes it), and its `T` is the output type of
+        // that future. The state was `Output`, so the future has finished and the bytes hold its
+        // `T`. The state is `Empty` now, so it's never dropped after being moved out here.
+        unsafe { future.as_ptr::<T>().read() }
     }
 }
 
-#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Bytes<const SIZE: usize>(UnsafeCell<MaybeUninit<[u8; SIZE]>>);
+
+impl<const SIZE: usize> Default for Bytes<SIZE> {
+    fn default() -> Self {
+        Self(UnsafeCell::new(MaybeUninit::uninit()))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 enum State {
+    #[default]
     Empty,
-    Future { poll: PollFn, drop: DropFn },
-    Polling { poll: PollFn, drop: DropFn },
-    Output { drop: DropFn },
+    Future {
+        poll: PollFn,
+        drop: DropFn,
+    },
+    Polling {
+        poll: PollFn,
+        drop: DropFn,
+    },
+    Output {
+        drop: DropFn,
+    },
     Dropping,
 }
 
@@ -42,16 +78,7 @@ type PollFn = unsafe fn(NonNull<()>, &Cell<State>, &mut Context<'_>) -> Poll<()>
 type DropFn = unsafe fn(NonNull<()>);
 
 impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
-    pub(crate) const fn empty() -> Self {
-        Self {
-            bytes: UnsafeCell::new(MaybeUninit::uninit()),
-            state: Cell::new(State::Empty),
-            generation: Cell::new(0),
-            borrows: PhantomData,
-        }
-    }
-
-    pub(crate) fn write_future<Fut>(&self, future: Fut) -> OutputKey<'_, 's, SIZE, Fut::Output>
+    pub(crate) fn write_future<Fut>(&'s self, future: Fut) -> OutputKey<'s, SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
@@ -72,7 +99,7 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
             unreachable!("the inline future is already occupied");
         }
         // SAFETY: `Fut` fits `bytes` and is aligned to at most their alignment (asserted above),
-        // and `bytes` is an `UnsafeCell`, so writing through a pointer derived from `&self` is
+        // and `bytes` wraps an `UnsafeCell`, so writing through a pointer derived from `&self` is
         // allowed. The state is `Empty`, so nothing is overwritten.
         unsafe { self.as_ptr::<Fut>().write(future) };
         self.state.set(State::Future {
@@ -103,7 +130,7 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
             unreachable!("only a future can be polled");
         };
         self.state.set(State::Polling { poll, drop });
-        let _guard = DropGuard::new(&self.state, |state: &Cell<State>| {
+        let _guard = DropGuard::new(&self.state, |state| {
             if let State::Polling { poll, drop } = state.get() {
                 state.set(State::Future { poll, drop });
             }
@@ -114,21 +141,6 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
         // a `LoopStorage` that `EventLoop::new` mutably borrows for the rest of its life, and
         // `EventLoop`'s `drop` clears them, so pinning holds.
         unsafe { poll(self.as_ptr::<()>(), &self.state, cx) }
-    }
-
-    pub(crate) fn take_output<T>(&self, key: &OutputKey<'_, 's, SIZE, T>) -> T {
-        if !core::ptr::eq(key.future, self) || key.generation != self.generation.get() {
-            unreachable!("an output key is used on a value it wasn't made for");
-        }
-        let State::Output { .. } = self.state.get() else {
-            unreachable!("only an output can be taken");
-        };
-        self.state.set(State::Empty);
-        // SAFETY: `key` was returned by the `write_future` that wrote the value in the bytes (the
-        // generation matches, and every write changes it), and its `T` is the output type of that
-        // future. The state was `Output`, so the future has finished and the bytes hold its `T`.
-        // The state is `Empty` now, so it's never dropped after being moved out here.
-        unsafe { self.as_ptr::<T>().read() }
     }
 
     pub(crate) fn clear(&self) {
@@ -149,7 +161,7 @@ impl<'s, const SIZE: usize> TypeErasedInlineFuture<'s, SIZE> {
     }
 
     const fn as_ptr<T>(&self) -> NonNull<T> {
-        NonNull::from_ref(&self.bytes).cast()
+        NonNull::from_ref(&self.bytes.0).cast()
     }
 }
 
@@ -168,7 +180,7 @@ unsafe fn poll_value<Fut: Future>(
     state.set(State::Dropping);
     // SAFETY: the future has finished and nothing borrows it. The state is `Dropping` while it
     // drops, so it's never dropped again, even if its drop panics.
-    unsafe { core::ptr::drop_in_place(value.cast::<Fut>().as_ptr()) };
+    unsafe { value.cast::<Fut>().drop_in_place() };
     // SAFETY: `Fut::Output` fits the bytes (guaranteed by the caller), and the future that was
     // there has just been dropped.
     unsafe { value.cast::<Fut::Output>().write(output) };
@@ -183,71 +195,7 @@ unsafe fn poll_value<Fut: Future>(
 /// `value` must point to a `T` that is alive, not used by anything else, and never used again.
 unsafe fn drop_value<T>(value: NonNull<()>) {
     // SAFETY: guaranteed by the caller.
-    unsafe { core::ptr::drop_in_place(value.cast::<T>().as_ptr()) };
-}
-
-struct ConstBuffer<T, const SIZE: usize> {
-    buf: [u8; 128],
-    len: usize,
-    _marker: PhantomData<T>,
-}
-
-impl<T, const SIZE: usize> ConstBuffer<T, SIZE> {
-    const fn new(what: &str) -> Self {
-        let mut this = Self {
-            buf: [0; _],
-            len: 0,
-            _marker: PhantomData,
-        };
-        this.append_bytes(what.as_bytes());
-
-        this
-    }
-
-    const fn append_bytes(&mut self, mut bytes: &[u8]) {
-        while let [byte, rest @ ..] = bytes {
-            self.buf[self.len] = *byte;
-            self.len = self.len.wrapping_add(1);
-            bytes = rest;
-        }
-    }
-
-    const fn append_usize(&mut self, mut n: usize) {
-        let mut digits = [0; 20];
-        let mut start = digits.len();
-        loop {
-            start = start.wrapping_sub(1);
-            digits[start] = b"0123456789"[n % 10];
-            n /= 10;
-            if n == 0 {
-                break;
-            }
-        }
-        let (_, digits) = digits.split_at(start);
-        self.append_bytes(digits);
-    }
-
-    const fn write(&mut self) {
-        self.append_bytes(b" of ");
-        self.append_usize(size_of::<T>());
-        self.append_bytes(b" bytes doesn't fit ");
-        self.append_usize(SIZE);
-        self.append_bytes(b" bytes");
-    }
-
-    const fn as_str(&self) -> &str {
-        let (message, _) = self.buf.split_at(self.len);
-        let Ok(message) = core::str::from_utf8(message) else {
-            unreachable!()
-        };
-        message
-    }
-}
-
-const fn assert_fits<T, const SIZE: usize>(what: &str) {
-    let mut buf = ConstBuffer::<T, SIZE>::new(what);
-    buf.write();
-    assert!(size_of::<T>() <= SIZE, "{}", buf.as_str());
+    unsafe { value.cast::<T>().drop_in_place() };
 }
 
 #[cfg(test)]

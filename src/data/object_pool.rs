@@ -6,7 +6,7 @@ use crate::BlobTooSmallError;
 #[must_use]
 pub(crate) struct ObjectPool<'b, T> {
     indexes: RefCell<Indexes<'b>>,
-    values: &'b mut [T],
+    values: &'b [T],
 }
 
 impl<'b, T> ObjectPool<'b, T> {
@@ -22,11 +22,10 @@ impl<'b, T> ObjectPool<'b, T> {
     {
         let indexes = Indexes::new(capacity, blob)?;
         let values = blob.alloc::<T>(capacity)?;
-        let pool = Self {
+        Ok(Self {
             indexes: RefCell::new(indexes),
             values,
-        };
-        Ok(pool)
+        })
     }
 
     pub(crate) const fn len(&self) -> usize {
@@ -76,18 +75,18 @@ impl<'b> Indexes<'b> {
 
     fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
         let slots = blob.alloc::<Slot>(capacity)?;
-        for next in 1..capacity {
-            slots[next.wrapping_sub(1)] = Slot::Free { next: Some(next) };
+        let mut free_head = None;
+        for (idx, slot) in slots.iter_mut().enumerate().rev() {
+            *slot = Slot::Free { next: free_head };
+            free_head = Some(idx);
         }
-        let free_head = if capacity == 0 { None } else { Some(0) };
-        let indexes = Self { free_head, slots };
-        Ok(indexes)
+        Ok(Self { free_head, slots })
     }
 
     fn alloc(&mut self) -> Option<usize> {
         let idx = self.free_head?;
         let Slot::Free { next } = self.slots[idx] else {
-            unreachable!("the free list points at an used slot");
+            unreachable!("the free list points at a used slot");
         };
         self.slots[idx] = Slot::Used;
         self.free_head = next;

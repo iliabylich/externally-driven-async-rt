@@ -12,21 +12,12 @@ use crate::{
     selector::{Direction, Directions},
 };
 
+#[derive(Default)]
 #[must_use]
 pub(crate) struct IoWaiter {
     ready: Cell<Directions>,
     reader: WakerSlot,
     writer: WakerSlot,
-}
-
-impl Default for IoWaiter {
-    fn default() -> Self {
-        Self {
-            ready: Cell::new(Directions::Empty),
-            reader: WakerSlot::new(),
-            writer: WakerSlot::new(),
-        }
-    }
 }
 
 impl IoWaiter {
@@ -51,10 +42,7 @@ impl IoWaiter {
     }
 
     pub(crate) const fn ready<'w>(&'w self, token: &'w mut WaitToken) -> Ready<'w> {
-        Ready {
-            io: Some(self),
-            token,
-        }
+        Ready { io: self, token }
     }
 
     pub(crate) async fn retry<T>(
@@ -91,7 +79,7 @@ impl WaitToken {
 
 #[must_use = "futures do nothing unless polled"]
 pub(crate) struct Ready<'w> {
-    io: Option<&'w IoWaiter>,
+    io: &'w IoWaiter,
     token: &'w mut WaitToken,
 }
 
@@ -99,26 +87,17 @@ impl Future for Ready<'_> {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this = self.get_mut();
-        let Some(io) = this.io else {
-            unreachable!("a finished ready future can't be polled again");
-        };
-        let direction = this.token.0;
-        let waker = io.waker(direction);
-        if !io.ready.get().contains(direction) {
-            waker.store(cx.waker());
-            return Poll::Pending;
+        let direction = self.token.0;
+        if self.io.ready.get().contains(direction) {
+            return Poll::Ready(());
         }
-        waker.drop();
-        this.io = None;
-        Poll::Ready(())
+        self.io.waker(direction).store(cx.waker());
+        Poll::Pending
     }
 }
 
 impl Drop for Ready<'_> {
     fn drop(&mut self) {
-        if let Some(io) = self.io {
-            io.waker(self.token.0).drop();
-        }
+        self.io.waker(self.token.0).drop();
     }
 }

@@ -15,16 +15,16 @@ impl<'b, V: Ord + Copy> IndexedMinHeap<'b, V> {
         Ok(Self(RefCell::new(Inner::new(capacity, blob)?)))
     }
 
-    pub(crate) fn contains(&self, idx: usize) -> bool {
-        self.0.borrow().contains(idx)
-    }
-
     pub(crate) fn insert(&self, idx: usize, value: V) {
         self.0.borrow_mut().insert(idx, value);
     }
 
     pub(crate) fn remove(&self, idx: usize) {
         self.0.borrow_mut().remove(idx);
+    }
+
+    pub(crate) fn try_remove(&self, idx: usize) {
+        self.0.borrow_mut().try_remove(idx);
     }
 
     pub(crate) fn peek(&self) -> Option<(usize, V)> {
@@ -35,43 +35,42 @@ impl<'b, V: Ord + Copy> IndexedMinHeap<'b, V> {
 #[must_use]
 struct Inner<'b, V> {
     len: usize,
-    values: &'b mut [Option<V>],
-    heap_idx_to_external_idx: &'b mut [usize],
+    heap: &'b mut [Option<(usize, V)>],
     external_idx_to_heap_idx: &'b mut [Option<usize>],
 }
 
 impl<'b, V: Ord + Copy> Inner<'b, V> {
     const fn required_size(capacity: usize) -> usize {
         0usize
-            .saturating_add(Blob::required_size::<Option<V>>(capacity))
-            .saturating_add(Blob::required_size::<usize>(capacity))
+            .saturating_add(Blob::required_size::<Option<(usize, V)>>(capacity))
             .saturating_add(Blob::required_size::<Option<usize>>(capacity))
     }
 
     fn new(capacity: usize, blob: &mut Blob<'b>) -> Result<Self, BlobTooSmallError> {
-        let values = blob.alloc::<Option<V>>(capacity)?;
-        let heap_idx_to_external_idx = blob.alloc::<usize>(capacity)?;
+        let heap = blob.alloc::<Option<(usize, V)>>(capacity)?;
         let external_idx_to_heap_idx = blob.alloc::<Option<usize>>(capacity)?;
         Ok(Self {
             len: 0,
-            values,
-            heap_idx_to_external_idx,
+            heap,
             external_idx_to_heap_idx,
         })
     }
 
-    fn value_at(&self, heap_idx: usize) -> V {
-        let Some(value) = self.values[heap_idx] else {
+    fn entry_at(&self, heap_idx: usize) -> (usize, V) {
+        let Some(entry) = self.heap[heap_idx] else {
             unreachable!("heap index {heap_idx} has no value");
         };
-        value
+        entry
     }
 
-    const fn swap(&mut self, a: usize, b: usize) {
-        self.values.swap(a, b);
-        self.heap_idx_to_external_idx.swap(a, b);
-        self.external_idx_to_heap_idx[self.heap_idx_to_external_idx[a]] = Some(a);
-        self.external_idx_to_heap_idx[self.heap_idx_to_external_idx[b]] = Some(b);
+    fn value_at(&self, heap_idx: usize) -> V {
+        self.entry_at(heap_idx).1
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        self.heap.swap(a, b);
+        self.external_idx_to_heap_idx[self.entry_at(a).0] = Some(a);
+        self.external_idx_to_heap_idx[self.entry_at(b).0] = Some(b);
     }
 
     fn sift_up(&mut self, mut heap_idx: usize) {
@@ -115,35 +114,34 @@ impl<'b, V: Ord + Copy> Inner<'b, V> {
         {
             unreachable!("{external_idx} is already in the heap");
         }
-        self.values[heap_idx] = Some(value);
-        self.heap_idx_to_external_idx[heap_idx] = external_idx;
+        self.heap[heap_idx] = Some((external_idx, value));
         self.len = heap_idx.wrapping_add(1);
         self.sift_up(heap_idx);
     }
 
     fn remove(&mut self, external_idx: usize) {
-        let Some(heap_idx) = self.external_idx_to_heap_idx[external_idx].take() else {
+        let Some(heap_idx) = self.external_idx_to_heap_idx[external_idx] else {
             unreachable!("{external_idx} is not in the heap");
         };
         let last = self.len.wrapping_sub(1);
-        let moved_value = self.values[last].take();
+        self.swap(heap_idx, last);
+        self.heap[last] = None;
+        self.external_idx_to_heap_idx[external_idx] = None;
         self.len = last;
-        if heap_idx == last {
-            return;
+        if heap_idx < last {
+            self.sift_down(heap_idx);
+            self.sift_up(heap_idx);
         }
-        let moved_external_idx = self.heap_idx_to_external_idx[last];
-        self.values[heap_idx] = moved_value;
-        self.heap_idx_to_external_idx[heap_idx] = moved_external_idx;
-        self.external_idx_to_heap_idx[moved_external_idx] = Some(heap_idx);
-        self.sift_down(heap_idx);
-        self.sift_up(heap_idx);
     }
 
-    fn peek(&self) -> Option<(usize, V)> {
-        if self.len == 0 {
-            return None;
+    fn try_remove(&mut self, external_idx: usize) {
+        if self.contains(external_idx) {
+            self.remove(external_idx);
         }
-        Some((self.heap_idx_to_external_idx[0], self.value_at(0)))
+    }
+
+    const fn peek(&self) -> Option<(usize, V)> {
+        self.heap.first().copied().flatten()
     }
 }
 
@@ -160,7 +158,8 @@ mod tests {
         let mut bytes = [MaybeUninit::uninit(); SIZE];
         let heap = IndexedMinHeap::<u8>::new(7, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(heap.peek(), None);
-        assert!(!heap.contains(0));
+        heap.try_remove(0);
+        assert_eq!(heap.peek(), None);
 
         heap.insert(0, 70);
         assert_eq!(heap.peek(), Some((0, 70)));
@@ -178,14 +177,14 @@ mod tests {
         assert_eq!(heap.peek(), Some((6, 10)));
 
         heap.remove(3);
-        assert!(!heap.contains(3));
+        assert_eq!(heap.peek(), Some((6, 10)));
+        heap.try_remove(3);
         assert_eq!(heap.peek(), Some((6, 10)));
 
         heap.insert(3, 5);
-        assert!(heap.contains(3));
         assert_eq!(heap.peek(), Some((3, 5)));
 
-        heap.remove(3);
+        heap.try_remove(3);
         assert_eq!(heap.peek(), Some((6, 10)));
         heap.remove(6);
         assert_eq!(heap.peek(), Some((5, 20)));

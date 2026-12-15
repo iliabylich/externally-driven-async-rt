@@ -74,7 +74,7 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
             tasks,
             notification: Notification::new(),
             events,
-            root: TypeErasedInlineFuture::empty(),
+            root: TypeErasedInlineFuture::default(),
             selector: None,
         })
     }

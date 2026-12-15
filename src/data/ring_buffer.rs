@@ -50,12 +50,9 @@ impl<'b, T> Inner<'b, T> {
     }
 
     fn push(&mut self, value: T) -> Result<(), T> {
-        let Some(slot) = self.slots.get_mut(self.tail) else {
+        let Some(slot @ None) = self.slots.get_mut(self.tail) else {
             return Err(value);
         };
-        if slot.is_some() {
-            return Err(value);
-        }
         *slot = Some(value);
         self.tail = self.next(self.tail);
         Ok(())
