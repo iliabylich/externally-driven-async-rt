@@ -223,6 +223,13 @@ pub struct JoinHandle<'s, const TASK_SIZE: usize, Fut: Future> {
     output: OutputKey<'s, TASK_SIZE, Fut::Output>,
 }
 
+impl<'s, const TASK_SIZE: usize, Fut: Future> JoinHandle<'s, TASK_SIZE, Fut> {
+    /// Detached task for the [`JoinHandle`](JoinHandle)
+    pub fn detach(self) {
+        drop(self)
+    }
+}
+
 impl<const TASK_SIZE: usize, Fut: Future> Future for JoinHandle<'_, TASK_SIZE, Fut> {
     type Output = Fut::Output;
 
