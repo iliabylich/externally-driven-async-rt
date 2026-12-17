@@ -35,6 +35,9 @@ The whole concept of the library is to define an async closure, wrap it with the
     + call [`Context::dispatch`] to push an event into the queue
     + between drains pop what the tasks produced with [`EventLoop::events`]
 + [`net`] module with some types to work with TCP/UDP/Unix sockets
++ `tls` module (behind the `tls` feature, rustls needs a global allocator) with a rustls-based TLS client stream on top of any stream from `net`
+    + the crypto provider is up to you: the crate enables no rustls features, so you choose e.g. `aws-lc-rs`
+    + `tls::RealtimeClock` is a `TimeProvider` for rustls without `std`
 
 ### Example
 

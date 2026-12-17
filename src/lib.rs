@@ -27,6 +27,9 @@ mod storage;
 mod strace;
 mod tasks;
 mod time;
+/// TLS client streams on top of rustls.
+#[cfg(feature = "tls")]
+pub mod tls;
 
 pub use context::Context;
 pub use errors::{BlobTooSmallError, EventLoopError, NotEnoughResources, SlotWaiterTakenError};

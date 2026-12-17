@@ -5,8 +5,17 @@ edition = "2024"
 publish = false
 
 [dependencies]
-externally-driven-async-rt = { path = ".." }
+externally-driven-async-rt = { path = "..", features = ["tls"] }
 rustix = { version = "1", default-features = false, features = ["event", "net"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = [
+  "aws_lc_rs",
+  "prefer-post-quantum",
+  "std",
+  "tls12",
+] }
 
 [lints]
 workspace = true
