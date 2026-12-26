@@ -66,16 +66,17 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         Context<'s, E, TASK_SIZE>,
         &'s TypeErasedInlineFuture<'s, ROOT_TASK_SIZE>,
     ) {
-        self.selector = Some(selector);
-        let storage: &'s Self = self;
-        let Some(selector) = &storage.selector else {
-            unreachable!("the selector has just been stored");
-        };
-        storage.resources.tasks.claim();
+        let Self {
+            resources,
+            root,
+            selector: selector_slot,
+        } = self;
+        let selector = selector_slot.insert(selector);
+        resources.tasks.claim();
         let ctx = Context {
-            resources: &storage.resources,
+            resources,
             selector,
         };
-        (ctx, &storage.root)
+        (ctx, root)
     }
 }
