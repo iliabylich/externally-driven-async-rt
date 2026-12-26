@@ -329,6 +329,7 @@ fn close_sends_close_notify() {
     let (addr, server) = serve(pki.server, |stream| {
         let mut received = Vec::new();
         stream.read_to_end(&mut received)?;
+        close(stream)?;
         Ok(received)
     })
     .unwrap();
@@ -350,6 +351,7 @@ fn close_sends_close_notify() {
             .unwrap();
             tls.write_all(b"bye").await.unwrap();
             tls.close().await.unwrap();
+            assert_eq!(tls.read(&mut [0; 1]).await.unwrap(), 0);
         })
     })
     .unwrap();

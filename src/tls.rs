@@ -190,6 +190,11 @@ where
     ///
     /// Reading is still possible until the peer closes its side.
     ///
+    /// To close the connection cleanly, keep calling [`read`](AsyncRead::read) until it returns `0`
+    /// before dropping the stream. If it's dropped with unread data, which includes the session
+    /// tickets that TLS 1.3 servers send after the handshake, the OS may reset the connection, and
+    /// the peer gets an error instead of the end of the stream.
+    ///
     /// # Errors
     ///
     /// Returns an error if the wrapped stream fails, or [`TlsError::UnreadData`] if the
