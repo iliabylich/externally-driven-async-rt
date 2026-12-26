@@ -46,7 +46,10 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     /// Returns an error if all [`LoopStorageConfig::tasks`](crate::LoopStorageConfig::tasks) task slots are taken, the
     /// future returned by `f` is dropped without being polled then. Use
     /// [`reserve_task`](Self::reserve_task) to wait for a free slot instead.
-    pub fn spawn<F, Fut>(&self, f: F) -> Result<JoinHandle<'s, TASK_SIZE, Fut>, NotEnoughResources>
+    pub fn spawn<F, Fut>(
+        &self,
+        f: F,
+    ) -> Result<JoinHandle<'s, TASK_SIZE, Fut::Output>, NotEnoughResources>
     where
         F: FnOnce(Self) -> Fut,
         Fut: Future + 's,

@@ -37,7 +37,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> TaskReservation<'s, E, TASK_SIZE> {
     /// finished. A finished task keeps its slot until the join handle returns its output.
     /// Dropping the handle detaches the task, which keeps running until it finishes and then
     /// drops its output.
-    pub fn spawn<F, Fut>(self, f: F) -> JoinHandle<'s, TASK_SIZE, Fut>
+    pub fn spawn<F, Fut>(self, f: F) -> JoinHandle<'s, TASK_SIZE, Fut::Output>
     where
         F: FnOnce(Context<'s, E, TASK_SIZE>) -> Fut,
         Fut: Future + 's,

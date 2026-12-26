@@ -53,7 +53,7 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
     pub(crate) fn spawn<Fut>(
         &'s self,
         future: Fut,
-    ) -> Result<JoinHandle<'s, TASK_SIZE, Fut>, NotEnoughResources>
+    ) -> Result<JoinHandle<'s, TASK_SIZE, Fut::Output>, NotEnoughResources>
     where
         Fut: Future + 's,
     {
@@ -71,7 +71,7 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
         version: u16,
         entry: &'s PoolTask<'s, TASK_SIZE>,
         future: Fut,
-    ) -> JoinHandle<'s, TASK_SIZE, Fut>
+    ) -> JoinHandle<'s, TASK_SIZE, Fut::Output>
     where
         Fut: Future + 's,
     {
@@ -206,14 +206,14 @@ impl<E: 'static, const TASK_SIZE: usize> Drop for Reserve<'_, E, TASK_SIZE> {
 /// A future returned by [`Context::spawn`](crate::Context::spawn) and
 /// [`TaskReservation::spawn`], resolves to the output of the task.
 #[must_use]
-pub struct JoinHandle<'s, const TASK_SIZE: usize, Fut: Future> {
+pub struct JoinHandle<'s, const TASK_SIZE: usize, T> {
     tasks: &'s Tasks<'s, TASK_SIZE>,
     idx: usize,
     version: u16,
-    output: OutputKey<'s, TASK_SIZE, Fut::Output>,
+    output: OutputKey<'s, TASK_SIZE, T>,
 }
 
-impl<const TASK_SIZE: usize, Fut: Future> JoinHandle<'_, TASK_SIZE, Fut> {
+impl<const TASK_SIZE: usize, T> JoinHandle<'_, TASK_SIZE, T> {
     /// Detaches the task: it keeps running until it finishes, then its output is dropped.
     ///
     /// Same as dropping the handle.
@@ -222,10 +222,10 @@ impl<const TASK_SIZE: usize, Fut: Future> JoinHandle<'_, TASK_SIZE, Fut> {
     }
 }
 
-impl<const TASK_SIZE: usize, Fut: Future> Future for JoinHandle<'_, TASK_SIZE, Fut> {
-    type Output = Fut::Output;
+impl<const TASK_SIZE: usize, T> Future for JoinHandle<'_, TASK_SIZE, T> {
+    type Output = T;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Fut::Output> {
+    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<T> {
         let (entry, version) = &self.tasks.pool[self.idx];
         if version.get() != self.version {
             unreachable!("a task is freed before its join handle is done with it");
@@ -236,7 +236,7 @@ impl<const TASK_SIZE: usize, Fut: Future> Future for JoinHandle<'_, TASK_SIZE, F
     }
 }
 
-impl<const TASK_SIZE: usize, Fut: Future> Drop for JoinHandle<'_, TASK_SIZE, Fut> {
+impl<const TASK_SIZE: usize, T> Drop for JoinHandle<'_, TASK_SIZE, T> {
     fn drop(&mut self) {
         self.tasks.drop_join(self.idx, self.version);
     }
