@@ -175,7 +175,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Future for Reserve<'s, E, TASK_SIZE
         let Some(ctx) = this.ctx else {
             unreachable!("a finished reserve can't be polled again");
         };
-        let tasks = ctx.tasks;
+        let tasks = &ctx.resources.tasks;
         if let Some((idx, (entry, version))) = tasks.pool.alloc() {
             if this.waiting {
                 tasks.slot_waiter.drop();
@@ -198,7 +198,7 @@ impl<E: 'static, const TASK_SIZE: usize> Drop for Reserve<'_, E, TASK_SIZE> {
         if let Some(ctx) = self.ctx
             && self.waiting
         {
-            ctx.tasks.slot_waiter.drop();
+            ctx.resources.tasks.slot_waiter.drop();
         }
     }
 }

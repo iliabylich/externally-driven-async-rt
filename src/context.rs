@@ -1,13 +1,8 @@
 use core::{future::Future, time::Duration};
 
 use crate::{
-    JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout,
-    data::ring_buffer::RingBuffer,
-    io::IoWaiters,
-    notify::Notification,
-    selector::Selector,
-    tasks::Tasks,
-    time::{Instant, Timers},
+    JoinHandle, NotEnoughResources, Notified, Reserve, Sleep, Timeout, resources::Resources,
+    selector::Selector, time::Instant,
 };
 
 /// A handle of the event loop that you are currently in.
@@ -20,11 +15,7 @@ use crate::{
 /// [`EventLoop`](crate::EventLoop), otherwise waking panics.
 #[must_use]
 pub struct Context<'s, E: 'static, const TASK_SIZE: usize> {
-    pub(crate) timers: &'s Timers<'s>,
-    pub(crate) io_waiters: &'s IoWaiters<'s>,
-    pub(crate) tasks: &'s Tasks<'s, TASK_SIZE>,
-    pub(crate) notification: &'s Notification,
-    pub(crate) events: &'s RingBuffer<'s, E>,
+    pub(crate) resources: &'s Resources<'s, E, TASK_SIZE>,
     pub(crate) selector: &'s Selector,
 }
 
@@ -37,7 +28,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     /// Returns `event` back if the queue already holds [`LoopStorageConfig::events`](crate::LoopStorageConfig::events)
     /// events.
     pub fn dispatch(&self, event: E) -> Result<(), E> {
-        self.events.push(event)
+        self.resources.events.push(event)
     }
 
     /// Spawns a task with a given async closure.
@@ -60,7 +51,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
         F: FnOnce(Self) -> Fut,
         Fut: Future + 's,
     {
-        self.tasks.spawn(f(*self))
+        self.resources.tasks.spawn(f(*self))
     }
 
     /// Reserves a task slot.
@@ -94,7 +85,8 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// This method is cancel safe.
     pub fn sleep(&self, duration: Duration) -> Sleep<'s> {
-        self.timers
+        self.resources
+            .timers
             .sleep_until(Instant::now().saturating_add(duration))
     }
 
@@ -123,7 +115,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize> Context<'s, E, TASK_SIZE> {
     ///
     /// This method is cancel safe.
     pub const fn notified(&self) -> Notified<'s> {
-        self.notification.notified()
+        self.resources.notification.notified()
     }
 }
 

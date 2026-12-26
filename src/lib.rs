@@ -21,6 +21,7 @@ pub mod io;
 /// A module that implements TCP/UDP/Unix sockets.
 pub mod net;
 mod notify;
+mod resources;
 mod select;
 mod selector;
 mod storage;

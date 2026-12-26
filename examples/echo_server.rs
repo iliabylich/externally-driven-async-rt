@@ -20,8 +20,8 @@ use rustix::{
     io::Errno,
 };
 
-const TASK_SIZE: usize = 1040;
-const ROOT_TASK_SIZE: usize = 472;
+const TASK_SIZE: usize = 976;
+const ROOT_TASK_SIZE: usize = 408;
 const CONFIG: LoopStorageConfig = LoopStorageConfig {
     events: 256,
     tasks: 5,

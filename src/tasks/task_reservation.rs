@@ -50,12 +50,17 @@ impl<'s, E: 'static, const TASK_SIZE: usize> TaskReservation<'s, E, TASK_SIZE> {
             entry,
         } = self;
         core::mem::forget(self);
-        ctx.tasks.spawn_reserved(idx, version, entry, future)
+        ctx.resources
+            .tasks
+            .spawn_reserved(idx, version, entry, future)
     }
 }
 
 impl<E: 'static, const TASK_SIZE: usize> Drop for TaskReservation<'_, E, TASK_SIZE> {
     fn drop(&mut self) {
-        self.ctx.tasks.free(self.idx, self.version, self.entry);
+        self.ctx
+            .resources
+            .tasks
+            .free(self.idx, self.version, self.entry);
     }
 }

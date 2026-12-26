@@ -23,7 +23,7 @@ impl<'s> UnixListener<'s> {
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            ctx.io_waiters,
+            &ctx.resources.io_waiters,
             ctx.selector,
             AddressFamily::UNIX,
             SocketType::STREAM,

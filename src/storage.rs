@@ -3,14 +3,9 @@ use core::mem::MaybeUninit;
 use crate::{
     BlobTooSmallError,
     context::Context,
-    data::{
-        blob::Blob, ring_buffer::RingBuffer, type_erased_inline_future::TypeErasedInlineFuture,
-    },
-    io::IoWaiters,
-    notify::Notification,
+    data::{blob::Blob, type_erased_inline_future::TypeErasedInlineFuture},
+    resources::Resources,
     selector::Selector,
-    tasks::Tasks,
-    time::Timers,
 };
 
 /// The number of elements of every kind that a [`LoopStorage`] holds.
@@ -32,11 +27,7 @@ pub struct LoopStorageConfig {
 /// A storage can be used by only one [`EventLoop`](crate::EventLoop) ever.
 #[must_use]
 pub struct LoopStorage<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize> {
-    timers: Timers<'s>,
-    io_waiters: IoWaiters<'s>,
-    tasks: Tasks<'s, TASK_SIZE>,
-    notification: Notification,
-    events: RingBuffer<'s, E>,
+    resources: Resources<'s, E, TASK_SIZE>,
     root: TypeErasedInlineFuture<'s, ROOT_TASK_SIZE>,
     selector: Option<Selector>,
 }
@@ -47,10 +38,7 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
     /// The size of a blob that [`LoopStorage::new`] always accepts for given `config`.
     #[must_use]
     pub const fn required_size(config: LoopStorageConfig) -> usize {
-        Timers::required_size(config.timers)
-            .saturating_add(IoWaiters::required_size(config.fds))
-            .saturating_add(Tasks::<TASK_SIZE>::required_size(config.tasks))
-            .saturating_add(RingBuffer::<E>::required_size(config.events))
+        Resources::<E, TASK_SIZE>::required_size(config)
     }
 
     /// Constructor of an empty storage that keeps its per-element data for given `config` in
@@ -63,17 +51,9 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         config: LoopStorageConfig,
         blob: &'s mut [MaybeUninit<u8>],
     ) -> Result<Self, BlobTooSmallError> {
-        let blob = &mut Blob::new(blob);
-        let timers = Timers::new(config.timers, blob)?;
-        let io_waiters = IoWaiters::new(config.fds, blob)?;
-        let tasks = Tasks::new(config.tasks, blob)?;
-        let events = RingBuffer::new(config.events, blob)?;
+        let resources = Resources::new(config, &mut Blob::new(blob))?;
         Ok(Self {
-            timers,
-            io_waiters,
-            tasks,
-            notification: Notification::new(),
-            events,
+            resources,
             root: TypeErasedInlineFuture::default(),
             selector: None,
         })
@@ -91,13 +71,9 @@ impl<'s, E, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize>
         let Some(selector) = &storage.selector else {
             unreachable!("the selector has just been stored");
         };
-        storage.tasks.claim();
+        storage.resources.tasks.claim();
         let ctx = Context {
-            timers: &storage.timers,
-            io_waiters: &storage.io_waiters,
-            tasks: &storage.tasks,
-            notification: &storage.notification,
-            events: &storage.events,
+            resources: &storage.resources,
             selector,
         };
         (ctx, &storage.root)

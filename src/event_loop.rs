@@ -62,17 +62,18 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
         let selector = Selector::new()?;
         let (ctx, root) = storage.claim(selector);
         let root = root.write_future(f(ctx));
-        ctx.tasks.push_root();
+        let tasks = &ctx.resources.tasks;
+        tasks.push_root();
         let mut event_loop = Self {
             ctx,
             root,
             state: LoopState::Running,
         };
-        let finished = ctx.tasks.run_ready(event_loop.root.future()).is_ready();
+        let finished = tasks.run_ready(event_loop.root.future()).is_ready();
         if finished {
             event_loop.finish()?;
         }
-        if finished || !ctx.events.is_empty() {
+        if finished || !ctx.resources.events.is_empty() {
             event_loop.make_readable()?;
         } else {
             event_loop.flush()?;
@@ -126,7 +127,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             if let Poll::Ready(output) = self.drain(None)? {
                 return Ok(output);
             }
-            self.ctx.events.clear();
+            self.ctx.resources.events.clear();
         }
     }
 
@@ -150,7 +151,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     fn finish(&mut self) -> rustix::io::Result<()> {
         let output = self.root.take_output();
         self.state = LoopState::Finished(output);
-        self.ctx.tasks.drop_all();
+        self.ctx.resources.tasks.drop_all();
         self.flush()
     }
 
@@ -163,7 +164,8 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
 
     fn run_once(&self, timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {
         self.process_selector_events(timeout)?;
-        if self.ctx.tasks.run_ready(self.root.future()).is_ready() {
+        let tasks = &self.ctx.resources.tasks;
+        if tasks.run_ready(self.root.future()).is_ready() {
             return Ok(Poll::Ready(()));
         }
         self.flush()?;
@@ -177,11 +179,13 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             timeout = Some(Duration::ZERO);
             for event in events.iter().map_while(|event| *event) {
                 match event {
-                    SelectorEvent::Io { idx, ready } => self.ctx.io_waiters.wake_ready(idx, ready),
-                    SelectorEvent::Notify => self.ctx.notification.fire(),
+                    SelectorEvent::Io { idx, ready } => {
+                        self.ctx.resources.io_waiters.wake_ready(idx, ready);
+                    }
+                    SelectorEvent::Notify => self.ctx.resources.notification.fire(),
                     SelectorEvent::Timer => {
                         let now = Instant::now();
-                        while let Some(waker) = self.ctx.timers.take_expired(now) {
+                        while let Some(waker) = self.ctx.resources.timers.take_expired(now) {
                             waker.wake();
                         }
                     }
@@ -196,7 +200,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     fn flush(&self) -> rustix::io::Result<()> {
         self.ctx
             .selector
-            .flush(self.ctx.timers.next_deadline(), Instant::now())
+            .flush(self.ctx.resources.timers.next_deadline(), Instant::now())
     }
 
     fn make_readable(&self) -> rustix::io::Result<()> {
@@ -222,7 +226,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     ///
     /// This is the way to pass data from the event loop to the external world.
     pub fn events(&self) -> impl Iterator<Item = E> {
-        core::iter::from_fn(|| self.ctx.events.pop())
+        core::iter::from_fn(|| self.ctx.resources.events.pop())
     }
 }
 
@@ -231,8 +235,8 @@ impl<E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R> Drop
 {
     fn drop(&mut self) {
         self.root.future().clear();
-        self.ctx.tasks.drop_all();
-        self.ctx.events.clear();
+        self.ctx.resources.tasks.drop_all();
+        self.ctx.resources.events.clear();
     }
 }
 

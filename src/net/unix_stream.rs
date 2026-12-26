@@ -43,7 +43,7 @@ impl<'s> UnixStream<'s> {
         ctx: &Context<'s, E, TASK_SIZE>,
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
-        let socket = Socket::connect_stream(ctx.io_waiters, ctx.selector, addr).await?;
+        let socket = Socket::connect_stream(&ctx.resources.io_waiters, ctx.selector, addr).await?;
         Ok(Self::new(socket))
     }
 

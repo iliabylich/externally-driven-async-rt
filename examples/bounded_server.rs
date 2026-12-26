@@ -22,8 +22,8 @@ const MAX_CLIENTS: usize = 3;
 const MAX_REQUEST_LEN: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-const TASK_SIZE: usize = 688;
-const ROOT_TASK_SIZE: usize = 472;
+const TASK_SIZE: usize = 624;
+const ROOT_TASK_SIZE: usize = 376;
 const CONFIG: LoopStorageConfig = LoopStorageConfig {
     events: 256,
     tasks: MAX_CLIENTS + 1,

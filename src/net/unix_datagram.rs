@@ -32,7 +32,7 @@ impl<'s> UnixDatagram<'s> {
         addr: &SocketAddrUnix,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            ctx.io_waiters,
+            &ctx.resources.io_waiters,
             ctx.selector,
             AddressFamily::UNIX,
             SocketType::DGRAM,
@@ -51,7 +51,7 @@ impl<'s> UnixDatagram<'s> {
         ctx: &Context<'s, E, TASK_SIZE>,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            ctx.io_waiters,
+            &ctx.resources.io_waiters,
             ctx.selector,
             AddressFamily::UNIX,
             SocketType::DGRAM,

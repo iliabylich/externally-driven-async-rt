@@ -28,7 +28,7 @@ impl<'s> TcpListener<'s> {
         addr: SocketAddr,
     ) -> Result<Self, NetError> {
         let socket = Socket::new(
-            ctx.io_waiters,
+            &ctx.resources.io_waiters,
             ctx.selector,
             addr.as_any().address_family(),
             SocketType::STREAM,
