@@ -127,7 +127,8 @@ pub struct TlsStream<'b, S> {
     inner: S,
     conn: UnbufferedClientConnection,
     incoming: &'b mut [u8],
-    incoming_len: usize,
+    incoming_start: usize,
+    incoming_end: usize,
     outgoing: &'b mut [u8],
     outgoing_start: usize,
     outgoing_end: usize,
@@ -164,7 +165,8 @@ where
             inner,
             conn,
             incoming,
-            incoming_len: 0,
+            incoming_start: 0,
+            incoming_end: 0,
             outgoing,
             outgoing_start: 0,
             outgoing_end: 0,
@@ -226,7 +228,7 @@ where
         loop {
             let UnbufferedStatus { mut discard, state } = self
                 .conn
-                .process_tls_records(&mut self.incoming[..self.incoming_len]);
+                .process_tls_records(&mut self.incoming[self.incoming_start..self.incoming_end]);
             let step = match state.map_err(TlsError::Tls)? {
                 ConnectionState::ReadTraffic(mut traffic) => loop {
                     let Some(len) = traffic.peek_len() else {
@@ -289,17 +291,14 @@ where
                 },
                 _ => return Err(TlsError::Tls(rustls::Error::HandshakeNotComplete)),
             };
-            self.discard(discard);
+            self.incoming_start = self
+                .incoming_start
+                .saturating_add(discard)
+                .min(self.incoming_end);
             if let Some(step) = step {
                 return Ok(step);
             }
         }
-    }
-
-    fn discard(&mut self, len: usize) {
-        let len = len.min(self.incoming_len);
-        self.incoming.copy_within(len..self.incoming_len, 0);
-        self.incoming_len = self.incoming_len.saturating_sub(len);
     }
 
     async fn transmit(&mut self) -> Result<(), TlsError<E>> {
@@ -323,19 +322,23 @@ where
     }
 
     async fn receive(&mut self) -> Result<(), TlsError<E>> {
-        if self.incoming_len == self.incoming.len() {
+        self.incoming
+            .copy_within(self.incoming_start..self.incoming_end, 0);
+        self.incoming_end = self.incoming_end.saturating_sub(self.incoming_start);
+        self.incoming_start = 0;
+        if self.incoming_end == self.incoming.len() {
             return Err(TlsError::MessageTooLarge);
         }
         let len = self
             .inner
-            .read(&mut self.incoming[self.incoming_len..])
+            .read(&mut self.incoming[self.incoming_end..])
             .await
             .map_err(TlsError::Io)?;
         if len == 0 {
             return Err(TlsError::UnexpectedEof);
         }
-        self.incoming_len = self
-            .incoming_len
+        self.incoming_end = self
+            .incoming_end
             .saturating_add(len)
             .min(self.incoming.len());
         Ok(())
