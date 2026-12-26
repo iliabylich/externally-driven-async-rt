@@ -213,10 +213,12 @@ pub struct JoinHandle<'s, const TASK_SIZE: usize, Fut: Future> {
     output: OutputKey<'s, TASK_SIZE, Fut::Output>,
 }
 
-impl<'s, const TASK_SIZE: usize, Fut: Future> JoinHandle<'s, TASK_SIZE, Fut> {
-    /// Detached task for the [`JoinHandle`](JoinHandle)
+impl<const TASK_SIZE: usize, Fut: Future> JoinHandle<'_, TASK_SIZE, Fut> {
+    /// Detaches the task: it keeps running until it finishes, then its output is dropped.
+    ///
+    /// Same as dropping the handle.
     pub fn detach(self) {
-        drop(self)
+        drop(self);
     }
 }
 
