@@ -184,9 +184,9 @@ impl<'s> Socket<'s> {
     ) -> Result<(Self, Option<SocketAddrAny>), NetError> {
         loop {
             let (fd, addr) = self
-                .retry(token, |fd| {
-                    syscall_start!("accept", fd);
-                    let result = rustix::net::acceptfrom(fd);
+                .retry(token, |socket| {
+                    syscall_start!("accept", socket.fd);
+                    let result = rustix::net::acceptfrom(&socket.fd);
                     syscall_end!(result; result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()));
                     result
                 })
@@ -206,12 +206,7 @@ impl<'s> Socket<'s> {
         token: &'a mut WaitToken,
         buf: &'a [u8],
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(token, move |fd| {
-            syscall_start!("send", fd, buf, buf.len(), SEND_FLAGS);
-            let result = rustix::net::send(fd, buf, SEND_FLAGS);
-            syscall_end!(result);
-            result
-        })
+        self.retry(token, move |socket| socket.try_send(buf))
     }
 
     pub(super) fn recv<'a>(
@@ -219,17 +214,7 @@ impl<'s> Socket<'s> {
         token: &'a mut WaitToken,
         buf: &'a mut [u8],
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(token, move |fd| {
-            syscall_start!("recv", fd);
-            let result = rustix::net::recv(fd, &mut *buf, RecvFlags::empty());
-            syscall_end!(
-                result;
-                &buf[..result.map_or(0, |(len, _)| len)],
-                buf.len(),
-                RecvFlags::empty(),
-            );
-            result.map(|(len, _)| len)
-        })
+        self.retry(token, move |socket| socket.try_recv(buf))
     }
 
     pub(super) fn send_to<'a, A: SocketAddrArg>(
@@ -238,7 +223,7 @@ impl<'s> Socket<'s> {
         buf: &'a [u8],
         addr: &'a A,
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(token, move |_| self.try_send_to(buf, addr))
+        self.retry(token, move |socket| socket.try_send_to(buf, addr))
     }
 
     pub(super) fn try_send_to<A: SocketAddrArg>(
@@ -270,9 +255,9 @@ impl<'s> Socket<'s> {
         buf: &mut [u8],
     ) -> Result<(usize, Option<SocketAddrAny>), NetError> {
         let (len, _, addr) = self
-            .retry(token, |fd| {
-                syscall_start!("recvfrom", fd);
-                let result = rustix::net::recvfrom(fd, &mut *buf, RecvFlags::empty());
+            .retry(token, |socket| {
+                syscall_start!("recvfrom", socket.fd);
+                let result = rustix::net::recvfrom(&socket.fd, &mut *buf, RecvFlags::empty());
                 syscall_end!(
                     result;
                     &buf[..result.as_ref().map_or(0, |(len, _, _)| *len)],
@@ -377,12 +362,12 @@ impl<'s> Socket<'s> {
         }
     }
 
-    async fn retry<T, F: FnMut(&OwnedFd) -> rustix::io::Result<T>>(
+    async fn retry<T, F: FnMut(&Self) -> rustix::io::Result<T>>(
         &self,
         token: &mut WaitToken,
         mut op: F,
     ) -> Result<T, NetError> {
-        Ok(self.io().retry(token, || op(&self.fd)).await?)
+        Ok(self.io().retry(token, || op(self)).await?)
     }
 }
 
