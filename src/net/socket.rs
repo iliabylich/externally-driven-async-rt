@@ -231,19 +231,30 @@ impl<'s> Socket<'s> {
         buf: &'a [u8],
         addr: &'a A,
     ) -> impl Future<Output = Result<usize, NetError>> {
-        self.retry(token, move |fd| {
+        self.retry(token, move |_| self.try_send_to(buf, addr))
+    }
+
+    pub(super) fn try_send_to<A: SocketAddrArg>(
+        &self,
+        buf: &[u8],
+        addr: &A,
+    ) -> rustix::io::Result<usize> {
+        loop {
             syscall_start!(
                 "sendto",
-                fd,
+                self.fd,
                 buf,
                 buf.len(),
                 SendFlags::empty(),
                 addr.as_any()
             );
-            let result = rustix::net::sendto(fd, buf, SendFlags::empty(), addr);
+            let result = rustix::net::sendto(&self.fd, buf, SendFlags::empty(), addr);
             syscall_end!(result);
-            result
-        })
+            match result {
+                Err(Errno::INTR) => {}
+                result => return result,
+            }
+        }
     }
 
     pub(super) async fn recv_from(

@@ -59,21 +59,18 @@ impl<'s> UnixDatagram<'s> {
         Ok(Self::new(socket))
     }
 
-    /// Sends a given buffer to a given address.
+    /// Sends a given buffer to a given address without waiting.
+    ///
+    /// The kernel doesn't report when a peer that this socket is not connected to has space again.
+    /// Use [`connect`](Self::connect) and [`send`](Self::send) to wait for a single peer on Linux.
     ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails.
-    ///
-    /// # Cancel safety
-    ///
-    /// This method is cancel safe.
-    pub fn send_to<'a>(
-        &'a mut self,
-        buf: &'a [u8],
-        addr: &'a SocketAddrUnix,
-    ) -> impl Future<Output = Result<usize, NetError>> {
-        self.socket.send_to(&mut self.write, buf, addr)
+    /// Returns [`Errno::AGAIN`](rustix::io::Errno::AGAIN) on Linux or
+    /// [`Errno::NOBUFS`](rustix::io::Errno::NOBUFS) on macOS if the receive queue of the peer is
+    /// full, or another error if the syscall fails.
+    pub fn send_to(&self, buf: &[u8], addr: &SocketAddrUnix) -> rustix::io::Result<usize> {
+        self.socket.try_send_to(buf, addr)
     }
 
     /// Receives a datagram from any sender into a given buffer,
@@ -112,9 +109,12 @@ impl<'s> UnixDatagram<'s> {
 
     /// Sends a given buffer to the connected peer, see [`connect`](Self::connect).
     ///
+    /// If the receive queue of the peer is full, on Linux this method waits until there is space.
+    ///
     /// # Errors
     ///
-    /// Returns an error if a syscall fails.
+    /// Returns an error if a syscall fails, on macOS that includes
+    /// [`Errno::NOBUFS`](rustix::io::Errno::NOBUFS) if the receive queue of the peer is full.
     ///
     /// # Cancel safety
     ///

@@ -219,7 +219,7 @@ fn send_to_and_recv_from_exchange_datagrams_with_a_peer() {
     let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut socket = UnixDatagram::bind(&ctx, &ours_addr).unwrap();
-        socket.send_to(b"hello", &theirs_addr).await.unwrap();
+        socket.send_to(b"hello", &theirs_addr).unwrap();
         let mut buf = [0; 5];
         let (_, from) = socket.recv_from(&mut buf).await.unwrap();
         (buf, path_of(&from).to_vec())
@@ -267,14 +267,37 @@ fn an_unbound_datagram_sender_has_an_unnamed_address() {
     let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
     let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
         let mut bound = UnixDatagram::bind(&ctx, &addr).unwrap();
-        let mut unbound = UnixDatagram::unbound(&ctx).unwrap();
-        unbound.send_to(b"hi", &addr).await.unwrap();
+        let unbound = UnixDatagram::unbound(&ctx).unwrap();
+        unbound.send_to(b"hi", &addr).unwrap();
         let mut buf = [0; 2];
         let (_, from) = bound.recv_from(&mut buf).await.unwrap();
         (buf, path_of(&from).is_empty())
     })
     .unwrap();
     assert_eq!(event_loop.spin(), Ok((*b"hi", true)));
+}
+
+#[test]
+fn sending_to_a_full_peer_fails_until_the_peer_receives() {
+    let path = TempPath::new("dgram-full");
+    let peer = net::UnixDatagram::bind(&path.0).unwrap();
+    let addr = path.addr().unwrap();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let socket = UnixDatagram::unbound(&ctx).unwrap();
+        let errno = loop {
+            if let Err(errno) = socket.send_to(b"x", &addr) {
+                break errno;
+            }
+        };
+        peer.recv(&mut [0; 1]).unwrap();
+        (errno, socket.send_to(b"x", &addr))
+    })
+    .unwrap();
+    let (errno, sent) = event_loop.spin().unwrap();
+    assert!(matches!(errno, Errno::AGAIN | Errno::NOBUFS), "{errno:?}");
+    assert_eq!(sent, Ok(1));
 }
 
 #[test]
