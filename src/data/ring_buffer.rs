@@ -28,7 +28,7 @@ impl<'b, T> RingBuffer<'b, T> {
     }
 
     pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        while self.pop().is_some() {}
     }
 }
 
@@ -70,10 +70,6 @@ impl<'b, T> Inner<'b, T> {
 
     fn is_empty(&self) -> bool {
         self.slots.get(self.head).is_none_or(Option::is_none)
-    }
-
-    fn clear(&mut self) {
-        while self.pop().is_some() {}
     }
 
     const fn next(&self, index: usize) -> usize {
