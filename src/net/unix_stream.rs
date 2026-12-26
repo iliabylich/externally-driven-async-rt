@@ -27,6 +27,10 @@ impl<'s> UnixStream<'s> {
 
     /// Connects to a given address.
     ///
+    /// Doesn't retry if the backlog of the listener is full, returns
+    /// [`Errno::AGAIN`](rustix::io::Errno::AGAIN) on Linux or
+    /// [`Errno::CONNREFUSED`](rustix::io::Errno::CONNREFUSED) on macOS then.
+    ///
     /// # Errors
     ///
     /// Returns an error if a syscall fails or if all [`LoopStorageConfig::fds`](crate::LoopStorageConfig::fds) fd slots
