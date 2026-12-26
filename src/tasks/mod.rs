@@ -110,20 +110,18 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
     pub(crate) fn run_ready<const ROOT_SIZE: usize>(
         &self,
         root: &TypeErasedInlineFuture<'s, ROOT_SIZE>,
-    ) -> Ran {
-        let mut ran = Ran::Idle;
-        loop {
-            match self.queue.pop() {
-                None => return ran,
-                Some(WakeTaskId::Root) => {
+    ) -> Poll<()> {
+        while let Some(id) = self.queue.pop() {
+            match id {
+                WakeTaskId::Root => {
                     if self.run_root(root).is_ready() {
-                        return Ran::RootFinished;
+                        return Poll::Ready(());
                     }
                 }
-                Some(WakeTaskId::Task(idx)) => self.run_task(idx),
+                WakeTaskId::Task(idx) => self.run_task(idx),
             }
-            ran = Ran::Progress;
         }
+        Poll::Pending
     }
 
     fn run_root<const ROOT_SIZE: usize>(
@@ -151,14 +149,6 @@ impl<'s, const TASK_SIZE: usize> Tasks<'s, TASK_SIZE> {
             }
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[must_use]
-pub(crate) enum Ran {
-    Idle,
-    Progress,
-    RootFinished,
 }
 
 /// A future returned by [`Context::reserve_task`](crate::Context::reserve_task).

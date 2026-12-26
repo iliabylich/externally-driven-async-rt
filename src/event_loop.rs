@@ -8,7 +8,6 @@ use crate::{
     errors::EventLoopError,
     selector::{EVENTS_PER_CALL, Selector, SelectorEvent},
     storage::LoopStorage,
-    tasks::Ran,
     time::Instant,
 };
 
@@ -66,7 +65,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             root,
             state: LoopState::Running,
         };
-        if ctx.tasks.run_ready(event_loop.root.future()) == Ran::RootFinished {
+        if ctx.tasks.run_ready(event_loop.root.future()).is_ready() {
             event_loop.finish()?;
         } else {
             event_loop.flush()?;
@@ -80,6 +79,9 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     ///
     /// It keeps polling until no future is woken, so a future that wakes itself
     /// every time it's polled makes this method loop forever.
+    ///
+    /// IO events caused by the polled futures are left for the next call, the file descriptor
+    /// stays readable then.
     ///
     /// Returns `Poll::Ready` with the output of the root future once it has finished. Tasks are
     /// dropped when the root finishes.
@@ -129,7 +131,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             LoopState::Poisoned => return Err(EventLoopError::Poisoned),
         }
         self.state = LoopState::Poisoned;
-        let polled = self.run_until_idle(timeout);
+        let polled = self.run_once(timeout);
         self.state = LoopState::Running;
         if polled?.is_pending() {
             return Ok(Poll::Pending);
@@ -152,15 +154,10 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
         output
     }
 
-    fn run_until_idle(&self, mut timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {
-        loop {
-            self.process_selector_events(timeout)?;
-            timeout = Some(Duration::ZERO);
-            match self.ctx.tasks.run_ready(self.root.future()) {
-                Ran::Idle => break,
-                Ran::Progress => {}
-                Ran::RootFinished => return Ok(Poll::Ready(())),
-            }
+    fn run_once(&self, timeout: Option<Duration>) -> rustix::io::Result<Poll<()>> {
+        self.process_selector_events(timeout)?;
+        if self.ctx.tasks.run_ready(self.root.future()).is_ready() {
+            return Ok(Poll::Ready(()));
         }
         self.flush()?;
         Ok(Poll::Pending)

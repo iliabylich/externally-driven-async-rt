@@ -1,4 +1,4 @@
-use core::{mem::MaybeUninit, pin::pin};
+use core::{mem::MaybeUninit, pin::pin, task::Poll};
 use std::{
     io::{Read, Write},
     os::unix::net,
@@ -6,10 +6,14 @@ use std::{
     thread,
 };
 
-use e2e::{CONFIG, STORAGE_SIZE, Storage, TempPath, new_local_event_loop, poll_once};
+use e2e::{
+    CONFIG, STORAGE_SIZE, Storage, TempPath, is_readable_now, new_local_event_loop, poll_once,
+};
 use externally_driven_async_rt::{
+    Either2,
     io::{AsyncReadExt, AsyncWrite},
     net::{NetError, UnixDatagram, UnixListener, UnixStream},
+    select2,
 };
 use rustix::{
     io::Errno,
@@ -271,4 +275,40 @@ fn an_unbound_datagram_sender_has_an_unnamed_address() {
     })
     .unwrap();
     assert_eq!(event_loop.spin(), Ok((*b"hi", true)));
+}
+
+#[test]
+fn a_drain_returns_while_sockets_keep_exchanging_datagrams() {
+    const ROUND_TRIPS: usize = 10;
+    let client_path = TempPath::new("dgram-exchange-client");
+    let echo_path = TempPath::new("dgram-exchange-echo");
+    let (client_addr, echo_addr) = (client_path.addr().unwrap(), echo_path.addr().unwrap());
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let mut client = UnixDatagram::bind(&ctx, &client_addr).unwrap();
+        let mut echo = UnixDatagram::bind(&ctx, &echo_addr).unwrap();
+        client.connect(&echo_addr).unwrap();
+        echo.connect(&client_addr).unwrap();
+        let echoing = Box::pin(async {
+            loop {
+                echo.recv(&mut [0; 1]).await.unwrap();
+                echo.send(b"x").await.unwrap();
+            }
+        });
+        let exchanging = Box::pin(async {
+            for _ in 0..ROUND_TRIPS {
+                client.send(b"x").await.unwrap();
+                client.recv(&mut [0; 1]).await.unwrap();
+            }
+        });
+        select2(exchanging, echoing).await
+    })
+    .unwrap();
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+    assert!(is_readable_now(&event_loop));
+    assert_eq!(event_loop.spin(), Ok(Either2::Left(())));
 }
