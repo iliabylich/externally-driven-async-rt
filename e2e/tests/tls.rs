@@ -6,15 +6,16 @@ use core::{
 use std::{
     io::{Read, Write},
     net::TcpListener,
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread::{self, JoinHandle},
 };
 
 use e2e::{CONFIG, STORAGE_SIZE, Storage, new_local_event_loop};
 use externally_driven_async_rt::{
-    MaybeTimedOut,
+    Either2, MaybeTimedOut,
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{NetError, TcpStream},
+    select2,
     tls::{INCOMING_LEN, OUTGOING_LEN, PLAINTEXT_LEN, RealtimeClock, TlsError, TlsStream},
 };
 use rustls::{
@@ -475,4 +476,110 @@ fn unread_data_that_fills_the_plaintext_buffer_blocks_writes_until_read() {
 
     assert_eq!(event_loop.spin(), Ok((true, true)));
     assert_eq!(&server.join().unwrap().unwrap(), b"ping");
+}
+
+#[test]
+fn a_split_stream_reads_while_a_write_is_blocked() {
+    const LEN: usize = 16 * 1024 * 1024;
+    let pki = pki().unwrap();
+    let (greeted, wait_for_greeted) = mpsc::channel();
+    let (addr, server) = serve(pki.server, move |stream| {
+        thread::sleep(Duration::from_millis(200));
+        stream.write_all(b"hello")?;
+        stream.flush()?;
+        wait_for_greeted
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(std::io::Error::other)?;
+        let mut received = vec![0; LEN];
+        stream.read_exact(&mut received)?;
+        close(stream)?;
+        Ok(received == payload(LEN))
+    })
+    .unwrap();
+
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, |ctx| {
+        Box::pin(async move {
+            let mut buffers = Buffers::new();
+            let tcp = TcpStream::connect(&ctx, addr).await.unwrap();
+            let mut tls = TlsStream::connect(
+                tcp,
+                UnbufferedClientConnection::new(pki.client, localhost()).unwrap(),
+                &mut buffers.incoming,
+                &mut buffers.outgoing,
+                &mut buffers.plaintext,
+            )
+            .await
+            .unwrap();
+            let (mut rx, mut tx) = tls.split();
+            let data = payload(LEN);
+            let mut written = 0;
+            let mut greeting = Vec::new();
+            let mut buf = [0; 5];
+            while greeting.len() < 5 {
+                match select2(rx.read(&mut buf), tx.write(&data[written..])).await {
+                    Either2::Left(len) => greeting.extend_from_slice(&buf[..len.unwrap()]),
+                    Either2::Right(len) => written += len.unwrap(),
+                }
+            }
+            let was_blocked = written < LEN;
+            greeted.send(()).unwrap();
+            tx.write_all(&data[written..]).await.unwrap();
+            tx.flush().await.unwrap();
+            let eof = rx.read(&mut buf).await.unwrap();
+            (greeting, was_blocked, eof)
+        })
+    })
+    .unwrap();
+
+    assert_eq!(event_loop.spin(), Ok((b"hello".to_vec(), true, 0)));
+    assert!(server.join().unwrap().unwrap());
+}
+
+#[test]
+fn a_split_stream_survives_a_key_update() {
+    let pki = pki().unwrap();
+    let (addr, server) = serve(pki.server, |stream| {
+        stream
+            .conn
+            .refresh_traffic_keys()
+            .map_err(std::io::Error::other)?;
+        stream.write_all(b"ping")?;
+        stream.flush()?;
+        let mut buf = [0; 4];
+        stream.read_exact(&mut buf)?;
+        close(stream)?;
+        Ok(buf)
+    })
+    .unwrap();
+
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, |ctx| {
+        Box::pin(async move {
+            let mut buffers = Buffers::new();
+            let tcp = TcpStream::connect(&ctx, addr).await.unwrap();
+            let mut tls = TlsStream::connect(
+                tcp,
+                UnbufferedClientConnection::new(pki.client, localhost()).unwrap(),
+                &mut buffers.incoming,
+                &mut buffers.outgoing,
+                &mut buffers.plaintext,
+            )
+            .await
+            .unwrap();
+            let (mut rx, mut tx) = tls.split();
+            let mut buf = [0; 4];
+            rx.read_exact(&mut buf).await.unwrap();
+            tx.write_all(b"pong").await.unwrap();
+            tx.flush().await.unwrap();
+            let eof = rx.read(&mut [0; 1]).await.unwrap();
+            (buf, eof)
+        })
+    })
+    .unwrap();
+
+    assert_eq!(event_loop.spin(), Ok((*b"ping", 0)));
+    assert_eq!(&server.join().unwrap().unwrap(), b"pong");
 }
