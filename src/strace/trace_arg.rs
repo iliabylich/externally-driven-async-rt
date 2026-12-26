@@ -13,7 +13,7 @@ use rustix::{
 use rustix::{
     fd::{AsRawFd, BorrowedFd, OwnedFd},
     io::{Errno, FdFlags},
-    net::{AddressFamily, RecvFlags, SendFlags, Shutdown, SocketAddrAny, SocketType},
+    net::{AddressFamily, RecvFlags, SendFlags, Shutdown, SocketAddrAny, SocketFlags, SocketType},
 };
 
 const MAX_SHOWN_BYTES: usize = 32;
@@ -216,7 +216,7 @@ macro_rules! flags {
     )*};
 }
 
-flags!(FdFlags, RecvFlags, SendFlags);
+flags!(FdFlags, RecvFlags, SendFlags, SocketFlags);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 flags!(
     epoll::CreateFlags,

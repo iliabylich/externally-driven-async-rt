@@ -2,15 +2,20 @@ use core::time::Duration;
 
 use rustix::{
     fd::{AsFd, OwnedFd},
-    io::{Errno, FdFlags, fcntl_setfd, ioctl_fionbio},
+    io::Errno,
     net::{
-        AddressFamily, RecvFlags, SendFlags, Shutdown, SocketAddrAny, SocketType,
+        AddressFamily, RecvFlags, SendFlags, Shutdown, SocketAddrAny, SocketFlags, SocketType,
         addr::SocketAddrArg,
         sockopt::{
             set_socket_keepalive, set_socket_reuseaddr, set_tcp_keepcnt, set_tcp_keepidle,
             set_tcp_keepintvl, socket_error,
         },
     },
+};
+#[cfg(target_os = "macos")]
+use rustix::{
+    io::{FdFlags, fcntl_setfd, ioctl_fionbio},
+    net::sockopt::set_socket_nosigpipe,
 };
 
 use crate::{
@@ -26,6 +31,10 @@ const LISTEN_BACKLOG: i32 = 1024;
 const SEND_FLAGS: SendFlags = SendFlags::empty();
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const SEND_FLAGS: SendFlags = SendFlags::NOSIGNAL;
+#[cfg(target_os = "macos")]
+const SOCKET_FLAGS: SocketFlags = SocketFlags::empty();
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SOCKET_FLAGS: SocketFlags = SocketFlags::CLOEXEC.union(SocketFlags::NONBLOCK);
 
 #[must_use]
 pub(super) struct Socket<'s> {
@@ -42,19 +51,19 @@ impl<'s> Socket<'s> {
         family: AddressFamily,
         ty: SocketType,
     ) -> Result<Self, NetError> {
-        syscall_start!("socket", family, ty, 0);
-        let fd = rustix::net::socket(family, ty, None);
+        syscall_start!("socket", family, ty, SOCKET_FLAGS, 0);
+        let fd = rustix::net::socket_with(family, ty, SOCKET_FLAGS, None);
         syscall_end!(fd);
-        Self::register(io_waiters, selector, fd?, ty)
+        Self::register(io_waiters, selector, fd?)
     }
 
     fn register(
         io_waiters: &'s IoWaiters<'s>,
         selector: &'s Selector,
         fd: OwnedFd,
-        ty: SocketType,
     ) -> Result<Self, NetError> {
-        Self::configure(&fd, ty)?;
+        #[cfg(target_os = "macos")]
+        Self::configure(&fd)?;
         let idx = io_waiters.register(selector, fd.as_fd())?;
         Ok(Self {
             fd,
@@ -186,12 +195,16 @@ impl<'s> Socket<'s> {
             let (fd, addr) = self
                 .retry(token, |socket| {
                     syscall_start!("accept", socket.fd);
-                    let result = rustix::net::acceptfrom(&socket.fd);
-                    syscall_end!(result; result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()));
+                    let result = rustix::net::acceptfrom_with(&socket.fd, SOCKET_FLAGS);
+                    syscall_end!(
+                        result;
+                        result.as_ref().ok().and_then(|(_, addr)| addr.as_ref()),
+                        SOCKET_FLAGS,
+                    );
                     result
                 })
                 .await?;
-            match Self::register(self.io_waiters, self.selector, fd, SocketType::STREAM) {
+            match Self::register(self.io_waiters, self.selector, fd) {
                 Ok(socket) => return Ok((socket, addr)),
                 // macOS refuses `SO_NOSIGPIPE` with `EINVAL` on a connection whose peer has
                 // already closed it. There's nothing to hand out, so accept the next one.
@@ -294,14 +307,8 @@ impl<'s> Socket<'s> {
         result
     }
 
-    fn configure(
-        fd: &OwnedFd,
-        #[cfg_attr(
-            any(target_os = "linux", target_os = "android"),
-            expect(unused_variables)
-        )]
-        ty: SocketType,
-    ) -> rustix::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    fn configure(fd: &OwnedFd) -> rustix::io::Result<()> {
         syscall_start!("fcntl", fd, "F_SETFD", FdFlags::CLOEXEC);
         let result = fcntl_setfd(fd, FdFlags::CLOEXEC);
         syscall_end!(result);
@@ -310,14 +317,10 @@ impl<'s> Socket<'s> {
         let result = ioctl_fionbio(fd, true);
         syscall_end!(result);
         result?;
-        #[cfg(target_os = "macos")]
-        if ty == SocketType::STREAM {
-            syscall_start!("setsockopt", fd, "SOL_SOCKET", "SO_NOSIGPIPE", true);
-            let result = rustix::net::sockopt::set_socket_nosigpipe(fd, true);
-            syscall_end!(result);
-            result?;
-        }
-        Ok(())
+        syscall_start!("setsockopt", fd, "SOL_SOCKET", "SO_NOSIGPIPE", true);
+        let result = set_socket_nosigpipe(fd, true);
+        syscall_end!(result);
+        result
     }
 
     pub(super) async fn ready(&self, token: &mut WaitToken) {
