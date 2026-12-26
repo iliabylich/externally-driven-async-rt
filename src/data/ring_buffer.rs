@@ -23,6 +23,10 @@ impl<'b, T> RingBuffer<'b, T> {
         self.0.borrow_mut().pop()
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
     pub(crate) fn clear(&self) {
         self.0.borrow_mut().clear();
     }
@@ -64,6 +68,10 @@ impl<'b, T> Inner<'b, T> {
         Some(value)
     }
 
+    fn is_empty(&self) -> bool {
+        self.slots.get(self.head).is_none_or(Option::is_none)
+    }
+
     fn clear(&mut self) {
         while self.pop().is_some() {}
     }
@@ -86,6 +94,7 @@ mod tests {
     fn empty_buffer_is_always_full() {
         let mut bytes = [MaybeUninit::uninit(); RingBuffer::<u8>::required_size(0)];
         let buffer = RingBuffer::<u8>::new(0, &mut Blob::new(&mut bytes)).unwrap();
+        assert!(buffer.is_empty());
         assert_eq!(buffer.push(1), Err(1));
         assert_eq!(buffer.pop(), None);
     }
@@ -95,11 +104,14 @@ mod tests {
         let mut bytes = [MaybeUninit::uninit(); SIZE];
         let buffer = RingBuffer::<u8>::new(3, &mut Blob::new(&mut bytes)).unwrap();
         assert_eq!(buffer.pop(), None);
+        assert!(buffer.is_empty());
 
         assert_eq!(buffer.push(1), Ok(()));
+        assert!(!buffer.is_empty());
         assert_eq!(buffer.push(2), Ok(()));
         assert_eq!(buffer.push(3), Ok(()));
         assert_eq!(buffer.push(4), Err(4));
+        assert!(!buffer.is_empty());
 
         assert_eq!(buffer.pop(), Some(1));
         assert_eq!(buffer.push(4), Ok(()));
@@ -113,6 +125,7 @@ mod tests {
         assert_eq!(buffer.push(5), Ok(()));
         assert_eq!(buffer.push(6), Ok(()));
         buffer.clear();
+        assert!(buffer.is_empty());
         assert_eq!(buffer.pop(), None);
     }
 }

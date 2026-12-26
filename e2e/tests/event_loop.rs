@@ -11,6 +11,18 @@ use e2e::{
     CONFIG, EVENTS, LoopContext, STORAGE_SIZE, Storage, is_readable_now, new_local_event_loop,
 };
 use externally_driven_async_rt::EventLoopError;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fd::AsFd,
+};
+
+fn becomes_readable(fd: impl AsFd) -> bool {
+    let timeout = Timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
+    };
+    poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&timeout)) == Ok(1)
+}
 
 #[test]
 fn an_idle_loop_is_not_readable_and_drains_to_nothing() {
@@ -70,6 +82,36 @@ fn a_root_finishing_during_new_finishes_the_loop() {
         event_loop.drain_events_without_blocking(),
         Ok(Poll::Ready(7))
     );
+}
+
+#[test]
+fn a_root_finishing_during_new_makes_the_loop_readable() {
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |_| 7).unwrap();
+    assert!(becomes_readable(&event_loop));
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Ready(7))
+    );
+}
+
+#[test]
+fn events_dispatched_during_new_make_the_loop_readable_until_it_is_drained() {
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        ctx.dispatch(1).unwrap();
+        pending::<()>().await;
+    })
+    .unwrap();
+    assert!(becomes_readable(&event_loop));
+    assert_eq!(
+        event_loop.drain_events_without_blocking(),
+        Ok(Poll::Pending)
+    );
+    assert_eq!(event_loop.events().collect::<Vec<_>>(), [1]);
+    assert!(!is_readable_now(&event_loop));
 }
 
 #[test]

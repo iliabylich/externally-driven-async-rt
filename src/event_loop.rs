@@ -35,6 +35,9 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
     /// If the future finishes right away, the loop is finished from the start: the first drain
     /// returns its output.
     ///
+    /// The file descriptor of the loop becomes readable if the future finishes or dispatches
+    /// events here, so it's fine to wait for it before the first drain.
+    ///
     /// The future must fit `ROOT_TASK_SIZE` bytes and be aligned to at most 16 bytes, otherwise
     /// the program doesn't compile.
     ///
@@ -65,8 +68,12 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             root,
             state: LoopState::Running,
         };
-        if ctx.tasks.run_ready(event_loop.root.future()).is_ready() {
+        let finished = ctx.tasks.run_ready(event_loop.root.future()).is_ready();
+        if finished {
             event_loop.finish()?;
+        }
+        if finished || !ctx.events.is_empty() {
+            event_loop.make_readable()?;
         } else {
             event_loop.flush()?;
         }
@@ -190,6 +197,11 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
         self.ctx
             .selector
             .flush(self.ctx.timers.next_deadline(), Instant::now())
+    }
+
+    fn make_readable(&self) -> rustix::io::Result<()> {
+        let now = Instant::now();
+        self.ctx.selector.flush(Some(now), now)
     }
 
     /// Makes the event loop's file descriptor readable and wakes up a task
