@@ -1,4 +1,10 @@
-use core::{cell::Cell, mem::MaybeUninit, time::Duration};
+use core::{
+    cell::Cell,
+    ffi::c_void,
+    mem::MaybeUninit,
+    ptr::{null_mut, without_provenance_mut},
+    time::Duration,
+};
 
 use rustix::{
     event::kqueue::{Event, EventFilter, EventFlags, UserDefinedFlags, UserFlags, kevent, kqueue},
@@ -47,12 +53,13 @@ impl KqueueSelector {
         self.submit(&[Self::notify_kevent(UserFlags::TRIGGER, EventFlags::empty())])
     }
 
-    pub(crate) fn register(&self, fd: BorrowedFd<'_>) -> rustix::io::Result<()> {
-        self.submit(&Self::io_kevents(fd, EventFlags::ADD | EventFlags::CLEAR))
+    pub(crate) fn register(&self, fd: BorrowedFd<'_>, idx: usize) -> rustix::io::Result<()> {
+        let flags = EventFlags::ADD | EventFlags::CLEAR;
+        self.submit(&Self::io_kevents(fd, flags, without_provenance_mut(idx)))
     }
 
     pub(crate) fn deregister(&self, fd: BorrowedFd<'_>) -> rustix::io::Result<()> {
-        self.submit(&Self::io_kevents(fd, EventFlags::DELETE))
+        self.submit(&Self::io_kevents(fd, EventFlags::DELETE, null_mut()))
     }
 
     pub(crate) fn flush(&self, deadline: Option<Instant>, now: Instant) -> rustix::io::Result<()> {
@@ -124,12 +131,12 @@ impl KqueueSelector {
 
     fn consume(&self, event: &Event) -> SelectorEvent {
         match event.filter() {
-            EventFilter::Read(fd) => SelectorEvent::Io {
-                fd,
+            EventFilter::Read(_) => SelectorEvent::Io {
+                idx: event.udata().addr(),
                 ready: Directions::Read,
             },
-            EventFilter::Write(fd) => SelectorEvent::Io {
-                fd,
+            EventFilter::Write(_) => SelectorEvent::Io {
+                idx: event.udata().addr(),
                 ready: Directions::Write,
             },
             EventFilter::Timer { .. } => {
@@ -155,7 +162,7 @@ impl KqueueSelector {
                 timer,
             },
             flags | EventFlags::RECEIPT,
-            core::ptr::null_mut(),
+            null_mut(),
         )
     }
 
@@ -167,14 +174,14 @@ impl KqueueSelector {
                 user_flags: UserDefinedFlags::new(0),
             },
             event_flags | EventFlags::RECEIPT,
-            core::ptr::null_mut(),
+            null_mut(),
         )
     }
 
-    fn io_kevents(fd: BorrowedFd<'_>, flags: EventFlags) -> [Event; 2] {
+    fn io_kevents(fd: BorrowedFd<'_>, flags: EventFlags, udata: *mut c_void) -> [Event; 2] {
         let fd = fd.as_raw_fd();
         [EventFilter::Read(fd), EventFilter::Write(fd)]
-            .map(|filter| Event::new(filter, flags | EventFlags::RECEIPT, core::ptr::null_mut()))
+            .map(|filter| Event::new(filter, flags | EventFlags::RECEIPT, udata))
     }
 }
 

@@ -38,8 +38,8 @@ impl Selector {
         })
     }
 
-    pub(crate) fn register(&self, fd: BorrowedFd<'_>) -> rustix::io::Result<()> {
-        self.backend.register(fd)
+    pub(crate) fn register(&self, fd: BorrowedFd<'_>, idx: usize) -> rustix::io::Result<()> {
+        self.backend.register(fd, idx)
     }
 
     pub(crate) fn deregister(&self, fd: BorrowedFd<'_>) -> rustix::io::Result<()> {

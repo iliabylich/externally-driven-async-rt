@@ -6,7 +6,7 @@ use rustix::{
         epoll::{self, CreateFlags, Event, EventData, EventFlags},
         eventfd,
     },
-    fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    fd::{AsFd, BorrowedFd, OwnedFd},
     io::Errno,
     time::{
         Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, timerfd_create,
@@ -80,8 +80,11 @@ impl EpollSelector {
         }
     }
 
-    pub(crate) fn register(&self, fd: BorrowedFd<'_>) -> rustix::io::Result<()> {
-        let data = EventData::new_u64(u64::from(fd.as_raw_fd().cast_unsigned()));
+    pub(crate) fn register(&self, fd: BorrowedFd<'_>, idx: usize) -> rustix::io::Result<()> {
+        let Ok(data) = u64::try_from(idx) else {
+            unreachable!("slot {idx} doesn't fit into event data");
+        };
+        let data = EventData::new_u64(data);
         let flags = EventFlags::IN | EventFlags::OUT | EventFlags::RDHUP | EventFlags::ET;
         syscall_start!(
             "epoll_ctl",
@@ -147,15 +150,14 @@ impl EpollSelector {
             TIMER_DATA => self.consume_timer(),
             NOTIFY_DATA => self.consume_notify(),
             data => {
-                let Ok(fd) = u32::try_from(data) else {
-                    unreachable!("event data {data} is not an fd");
+                let Ok(idx) = usize::try_from(data) else {
+                    unreachable!("event data {data} is not a slot");
                 };
-                let fd = fd.cast_signed();
                 let ready = Self::ready(event.flags);
                 if ready == Directions::Empty {
                     return Ok(None);
                 }
-                Ok(Some(SelectorEvent::Io { fd, ready }))
+                Ok(Some(SelectorEvent::Io { idx, ready }))
             }
         }
     }

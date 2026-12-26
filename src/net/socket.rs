@@ -30,7 +30,7 @@ const SEND_FLAGS: SendFlags = SendFlags::NOSIGNAL;
 #[must_use]
 pub(super) struct Socket<'s> {
     fd: OwnedFd,
-    io: &'s IoWaiter,
+    idx: usize,
     io_waiters: &'s IoWaiters<'s>,
     selector: &'s Selector,
 }
@@ -55,13 +55,17 @@ impl<'s> Socket<'s> {
         ty: SocketType,
     ) -> Result<Self, NetError> {
         Self::configure(&fd, ty)?;
-        let io = io_waiters.register(selector, fd.as_fd())?;
+        let idx = io_waiters.register(selector, fd.as_fd())?;
         Ok(Self {
             fd,
-            io,
+            idx,
             io_waiters,
             selector,
         })
+    }
+
+    fn io(&self) -> &IoWaiter {
+        self.io_waiters.get(self.idx)
     }
 
     pub(super) fn bind<A: SocketAddrArg>(&self, addr: &A) -> rustix::io::Result<()> {
@@ -162,8 +166,11 @@ impl<'s> Socket<'s> {
             Err(Errno::INPROGRESS | Errno::INTR) => {}
             Err(errno) => return Err(errno.into()),
         }
-        socket.io.clear(Direction::Write);
-        socket.io.ready(&mut WaitToken::new(Direction::Write)).await;
+        socket.io().clear(Direction::Write);
+        socket
+            .io()
+            .ready(&mut WaitToken::new(Direction::Write))
+            .await;
         syscall_start!("getsockopt", socket.fd, "SOL_SOCKET", "SO_ERROR");
         let result = socket_error(&socket.fd);
         syscall_end!(result; result.ok());
@@ -329,7 +336,7 @@ impl<'s> Socket<'s> {
     }
 
     pub(super) async fn ready(&self, token: &mut WaitToken) {
-        self.io.ready(token).await;
+        self.io().ready(token).await;
     }
 
     pub(super) fn try_recv(&self, buf: &mut [u8]) -> rustix::io::Result<usize> {
@@ -346,7 +353,7 @@ impl<'s> Socket<'s> {
                 Ok((len, _)) => return Ok(len),
                 Err(Errno::INTR) => {}
                 Err(Errno::AGAIN) => {
-                    self.io.clear(Direction::Read);
+                    self.io().clear(Direction::Read);
                     return Err(Errno::AGAIN);
                 }
                 Err(errno) => return Err(errno),
@@ -362,7 +369,7 @@ impl<'s> Socket<'s> {
             match result {
                 Err(Errno::INTR) => {}
                 Err(Errno::AGAIN) => {
-                    self.io.clear(Direction::Write);
+                    self.io().clear(Direction::Write);
                     return Err(Errno::AGAIN);
                 }
                 result => return result,
@@ -375,13 +382,14 @@ impl<'s> Socket<'s> {
         token: &mut WaitToken,
         mut op: F,
     ) -> Result<T, NetError> {
-        Ok(self.io.retry(token, || op(&self.fd)).await?)
+        Ok(self.io().retry(token, || op(&self.fd)).await?)
     }
 }
 
 impl Drop for Socket<'_> {
     fn drop(&mut self) {
-        self.io_waiters.deregister(self.selector, self.fd.as_fd());
+        self.io_waiters
+            .deregister(self.selector, self.fd.as_fd(), self.idx);
         syscall!("close", self.fd);
     }
 }

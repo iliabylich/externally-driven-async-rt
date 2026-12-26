@@ -177,7 +177,7 @@ impl<'s, E: 'static, const TASK_SIZE: usize, const ROOT_TASK_SIZE: usize, R>
             timeout = Some(Duration::ZERO);
             for event in events.iter().map_while(|event| *event) {
                 match event {
-                    SelectorEvent::Io { fd, ready } => self.ctx.io_waiters.wake_ready(fd, ready),
+                    SelectorEvent::Io { idx, ready } => self.ctx.io_waiters.wake_ready(idx, ready),
                     SelectorEvent::Notify => self.ctx.notification.fire(),
                     SelectorEvent::Timer => {
                         let now = Instant::now();
