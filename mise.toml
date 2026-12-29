@@ -2,13 +2,19 @@
 experimental = true
 
 [task_config]
-includes = ["git::https://github.com/iliabylich/mise-config.git//rust.toml?ref=master"]
+includes = [
+    "git::https://github.com/iliabylich/mise-config.git//rust.toml?ref=master",
+    "git::https://github.com/iliabylich/mise-config.git//gh-actions.toml?ref=master",
+]
 
 [vars]
 docker_image = "externally-driven-async-rt-linux"
 
 [tasks.test]
 depends = ["cargo:test"]
+
+[tasks.outdated]
+run = [{ task = "cargo:outdated --workspace" }, { task = "gh-action:outdated" }]
 
 [tasks.miri]
 run = "cargo +nightly miri test --lib data::"
