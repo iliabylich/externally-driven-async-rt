@@ -1,8 +1,14 @@
+[settings]
+experimental = true
+
+[task_config]
+includes = ["git::https://github.com/iliabylich/mise-config.git//rust.toml?ref=master"]
+
 [vars]
 docker_image = "externally-driven-async-rt-linux"
 
 [tasks.test]
-run = "cargo test"
+depends = ["cargo:test"]
 
 [tasks.miri]
 run = "cargo +nightly miri test --lib data::"
