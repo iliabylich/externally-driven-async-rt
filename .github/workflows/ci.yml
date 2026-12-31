@@ -2,10 +2,11 @@ name: ci
 
 on:
   push:
+    branches: [master]
   pull_request:
 
 jobs:
-  ci:
+  test:
     strategy:
       fail-fast: false
       matrix:
@@ -15,9 +16,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri, rust-src
-      - run: cargo +stable test
       - uses: jdx/mise-action@v5
       - run: mise run miri
