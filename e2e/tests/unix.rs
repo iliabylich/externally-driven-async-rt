@@ -7,7 +7,8 @@ use std::{
 };
 
 use e2e::{
-    CONFIG, STORAGE_SIZE, Storage, TempPath, is_readable_now, new_local_event_loop, poll_once,
+    CONFIG, RcShared, STORAGE_SIZE, Storage, TempPath, is_readable_now, new_local_event_loop,
+    poll_once,
 };
 use externally_driven_async_rt::{
     Either2,
@@ -122,6 +123,37 @@ fn one_half_writes_while_the_other_half_waits_for_data() {
     .unwrap();
     assert_eq!(event_loop.spin(), Ok(*b"hello"));
     peer.join().unwrap().unwrap();
+}
+
+#[test]
+fn owned_halves_close_the_stream_once_both_are_dropped() {
+    let path = TempPath::new("stream-owned-halves");
+    let listener = net::UnixListener::bind(&path.0).unwrap();
+    let addr = path.addr().unwrap();
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let stream = UnixStream::connect(&ctx, &addr).await.unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let (mut rx, mut tx) = stream.into_split::<RcShared>();
+        let mut buf = [0; 5];
+
+        tx.write(b"hello").await.unwrap();
+        peer.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, *b"hello");
+
+        drop(tx);
+        assert!(!is_readable_now(&peer));
+        peer.write_all(b"world").unwrap();
+        rx.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf, *b"world");
+
+        drop(rx);
+        assert!(is_readable_now(&peer));
+        assert_eq!(peer.read(&mut buf).unwrap(), 0);
+    })
+    .unwrap();
+    assert_eq!(event_loop.spin(), Ok(()));
 }
 
 #[test]

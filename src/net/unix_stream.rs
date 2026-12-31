@@ -6,7 +6,10 @@ use crate::{
     selector::Direction,
 };
 
-use super::{BorrowedReadHalf, BorrowedWriteHalf, NetError, socket::Socket};
+use super::{
+    BorrowedReadHalf, BorrowedWriteHalf, NetError, OwnedReadHalf, OwnedWriteHalf, Shared,
+    socket::Socket,
+};
 
 /// A Unix stream.
 #[must_use]
@@ -83,6 +86,18 @@ impl<'s> UnixStream<'s> {
         (
             BorrowedReadHalf::new(&self.socket, &mut self.read),
             BorrowedWriteHalf::new(&self.socket, &mut self.write),
+        )
+    }
+
+    /// Splits the [`UnixStream`] into two halves that own it together: reader and writer.
+    ///
+    /// Unlike the halves returned by [`split`](Self::split), they can be moved into different
+    /// tasks. `P` decides how the stream is shared between them.
+    pub fn into_split<P: Shared>(self) -> (OwnedReadHalf<'s, P>, OwnedWriteHalf<'s, P>) {
+        let socket = P::new(self.socket);
+        (
+            OwnedReadHalf::new(socket.clone(), self.read),
+            OwnedWriteHalf::new(socket, self.write),
         )
     }
 }

@@ -10,10 +10,10 @@ use std::{
     thread,
 };
 
-use e2e::{CONFIG, FDS, STORAGE_SIZE, Storage, new_local_event_loop, poll_once};
+use e2e::{CONFIG, FDS, RcShared, STORAGE_SIZE, Storage, new_local_event_loop, poll_once};
 use externally_driven_async_rt::{
     NotEnoughResources,
-    io::{AsyncReadExt, AsyncWrite},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::{NetError, TcpListener, TcpStream},
 };
 use rustix::{io::Errno, net::Shutdown};
@@ -164,6 +164,58 @@ fn one_half_writes_while_the_other_half_waits_for_data() {
             tx.write(b"hello").await.unwrap();
             reading.await.unwrap();
         }
+        buf
+    })
+    .unwrap();
+    assert_eq!(event_loop.spin(), Ok(*b"hello"));
+    peer.join().unwrap().unwrap();
+}
+
+#[test]
+fn owned_halves_work_in_different_tasks() {
+    let (listener, addr) = std_listener().unwrap();
+    let peer = thread::spawn(move || std_echo_once(&listener));
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let stream = TcpStream::connect(&ctx, addr).await.unwrap();
+        let (mut rx, mut tx) = stream.into_split::<RcShared>();
+        let writer = ctx
+            .spawn(async move |_| tx.write(b"hello").await.unwrap())
+            .unwrap();
+        let reader = ctx
+            .spawn(async move |_| {
+                let mut buf = [0; 5];
+                rx.read(&mut buf).await.unwrap();
+                buf
+            })
+            .unwrap();
+        (writer.await, reader.await)
+    })
+    .unwrap();
+    assert_eq!(event_loop.spin(), Ok((5, *b"hello")));
+    peer.join().unwrap().unwrap();
+}
+
+#[test]
+fn an_owned_read_half_reads_after_the_write_half_is_shut_down_and_dropped() {
+    let (listener, addr) = std_listener().unwrap();
+    let peer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept()?;
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received)?;
+        stream.write_all(&received)
+    });
+    let mut blob = [MaybeUninit::uninit(); STORAGE_SIZE];
+    let mut storage = Storage::new(CONFIG, &mut blob).unwrap();
+    let mut event_loop = new_local_event_loop(&mut storage, async |ctx| {
+        let stream = TcpStream::connect(&ctx, addr).await.unwrap();
+        let (mut rx, mut tx) = stream.into_split::<RcShared>();
+        tx.write(b"hello").await.unwrap();
+        tx.shutdown(Shutdown::Write).unwrap();
+        drop(tx);
+        let mut buf = [0; 5];
+        rx.read_exact(&mut buf).await.unwrap();
         buf
     })
     .unwrap();
